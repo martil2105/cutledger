@@ -1,11 +1,19 @@
-import type { JSX } from 'react';
-import { AlertTriangle, ChevronRight, Flame, RefreshCw } from 'lucide-react';
+import { useEffect, useState, type JSX } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronRight,
+  Flame,
+  RefreshCw,
+  SlidersHorizontal,
+} from 'lucide-react';
 import type { CutPhase, CutSummary, UserConfig } from '../types';
 import { formatShortDate } from '../utils/dates';
 
 export interface HeroCountdownCardProps {
   config: UserConfig;
   summary: CutSummary;
+  onOpenWhatIf: () => void;
   onApplyRecalibration: () => void;
   onOpenAnalytics: () => void;
 }
@@ -20,12 +28,13 @@ function getPhaseBadgeStyle(config: UserConfig, summary: CutSummary): PhaseBadge
   const cutDay = Math.max(1, summary.currentCutDay);
   const phase: CutPhase = summary.currentPhase;
   const isAuto = config.activePhaseMode === 'auto';
+  const manualSuffix = isAuto ? '' : ' · Manual';
 
   if (phase === 'sprint') {
     const label =
       isAuto && cutDay <= config.phases.sprintDays
         ? `Sprint · Day ${cutDay}/${config.phases.sprintDays}`
-        : `Sprint · Day ${cutDay}`;
+        : `Sprint · Day ${cutDay}${manualSuffix}`;
     return {
       label,
       pillClass: 'bg-teal-500/12 text-teal-300 border-teal-500/25',
@@ -38,7 +47,7 @@ function getPhaseBadgeStyle(config: UserConfig, summary: CutSummary): PhaseBadge
     const label =
       isAuto && refeedDay >= 1 && refeedDay <= config.phases.refeedDays
         ? `Refeed · Day ${refeedDay}/${config.phases.refeedDays}`
-        : `Refeed · Day ${cutDay}`;
+        : `Refeed · Day ${cutDay}${manualSuffix}`;
     return {
       label,
       pillClass: 'bg-amber-500/12 text-amber-300 border-amber-500/25',
@@ -47,7 +56,7 @@ function getPhaseBadgeStyle(config: UserConfig, summary: CutSummary): PhaseBadge
   }
 
   return {
-    label: `Moderate · Day ${cutDay}`,
+    label: `Moderate · Day ${cutDay}${manualSuffix}`,
     pillClass: 'bg-sky-500/12 text-sky-300 border-sky-500/25',
     dotClass: 'bg-sky-400',
   };
@@ -56,60 +65,94 @@ function getPhaseBadgeStyle(config: UserConfig, summary: CutSummary): PhaseBadge
 export function HeroCountdownCard({
   config,
   summary,
+  onOpenWhatIf,
   onApplyRecalibration,
   onOpenAnalytics,
 }: HeroCountdownCardProps): JSX.Element {
-  const phaseBadge = getPhaseBadgeStyle(config, summary);
-
-  const rawPct = Number.isFinite(summary.debtProgressPct) ? summary.debtProgressPct : 0;
-  const clampedPct = Math.max(0, Math.min(100, rawPct));
-
-  const radius = 76;
-  const circumference = 2 * Math.PI * radius;
-  const dashOffset = circumference * (1 - clampedPct / 100);
-
-  const remainingDebtRounded = Math.max(0, Math.round(summary.remainingDebtKcal));
-  const cumDeficitRounded = Math.round(summary.cumDeficitKcal);
-
-  const finishValue =
-    remainingDebtRounded <= 0
-      ? 'Cleared'
-      : summary.projectedFinishDate
-        ? formatShortDate(summary.projectedFinishDate)
-        : 'Log Day 1';
-
-  const finishSubtext =
-    remainingDebtRounded <= 0
-      ? 'Goal reached'
-      : summary.projectedFinishDate
-        ? summary.daysRemainingAtPace != null
-          ? `${summary.daysRemainingAtPace}d · 7d pace`
-          : '7d pace'
-        : 'No pace yet';
+  const [appliedBaseBurn, setAppliedBaseBurn] = useState<number | null>(null);
 
   const showRecalibration =
     summary.recalibration.shouldPrompt &&
     summary.recalibration.rawDeltaKcal !== null &&
     summary.recalibration.suggestedAdjustmentKcal !== null;
 
+  useEffect(() => {
+    if (showRecalibration || summary.closedDaysCount === 0) {
+      setAppliedBaseBurn(null);
+    }
+  }, [showRecalibration, summary.closedDaysCount, summary.todayDate]);
+
+  const phaseBadge = getPhaseBadgeStyle(config, summary);
+
+  const rawPct = Number.isFinite(summary.debtProgressPct) ? summary.debtProgressPct : 0;
+  const clampedPct = Math.max(0, Math.min(100, rawPct));
+
+  const radius = 77;
+  const circumference = 2 * Math.PI * radius;
+  const dashOffset = circumference * (1 - clampedPct / 100);
+
+  const remainingDebtRounded = Math.max(0, Math.round(summary.remainingDebtKcal));
+  const cumDeficitRounded = Math.round(summary.cumDeficitKcal);
+  const isNetSurplus = summary.cumDeficitKcal < 0 && cumDeficitRounded < 0;
+
+  let finishValue: string;
+  let finishSubtext: string;
+  let finishValueClass: string;
+
+  if (remainingDebtRounded <= 0) {
+    finishValue = 'Cleared';
+    finishSubtext = 'Goal reached';
+    finishValueClass = 'text-emerald-400';
+  } else if (summary.projectedFinishDate) {
+    finishValue = formatShortDate(summary.projectedFinishDate);
+    finishSubtext =
+      summary.daysRemainingAtPace != null
+        ? `${summary.daysRemainingAtPace}d · 7d pace`
+        : '7d pace';
+    finishValueClass = 'text-sky-300';
+  } else if (summary.closedDaysCount === 0) {
+    finishValue = 'Log Day 1';
+    finishSubtext = 'No pace yet';
+    finishValueClass = 'text-zinc-300';
+  } else if (summary.rolling7dDeficitKcal !== null && summary.rolling7dDeficitKcal > 0) {
+    finishValue = 'Paused';
+    finishSubtext = '> 1 yr pace';
+    finishValueClass = 'text-amber-300';
+  } else {
+    finishValue = 'Paused';
+    finishSubtext = '7d pace ≤ 0';
+    finishValueClass =
+      summary.rolling7dDeficitKcal !== null && summary.rolling7dDeficitKcal < 0
+        ? 'text-rose-400'
+        : 'text-amber-300';
+  }
+
   const rawDelta = summary.recalibration.rawDeltaKcal ?? 0;
   const suggestedAdj = summary.recalibration.suggestedAdjustmentKcal ?? 0;
 
+  const handleApplyClick = (): void => {
+    const nextBase = Math.max(800, Math.round(config.baseBurnKcal + suggestedAdj));
+    onApplyRecalibration();
+    setAppliedBaseBurn(nextBase);
+  };
+
   return (
-    <section className="card-surface rounded-2xl p-4 space-y-3.5 relative overflow-hidden">
+    <section className="card-surface rounded-2xl p-3.5 space-y-2.5 relative overflow-hidden">
       {/* Subtle OLED ambient glow behind progress ring */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -top-12 left-1/2 -translate-x-1/2 w-56 h-56 rounded-full bg-teal-500/[0.06] blur-3xl"
+        className={`pointer-events-none absolute -top-12 left-1/2 -translate-x-1/2 w-52 h-52 rounded-full blur-3xl ${
+          isNetSurplus ? 'bg-rose-500/[0.06]' : 'bg-teal-500/[0.06]'
+        }`}
       />
 
       {/* Top Pills Row: Phase Badge + Protein Streak */}
-      <div className="relative flex flex-wrap items-center justify-between gap-2">
+      <div className="relative flex flex-wrap items-center justify-between gap-1.5">
         <div
-          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-medium tabular-nums ${phaseBadge.pillClass}`}
+          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-medium tabular-nums max-w-full ${phaseBadge.pillClass}`}
         >
           <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${phaseBadge.dotClass}`} />
-          <span className="whitespace-nowrap">{phaseBadge.label}</span>
+          <span className="truncate">{phaseBadge.label}</span>
         </div>
 
         <div
@@ -130,14 +173,18 @@ export function HeroCountdownCard({
         </div>
       </div>
 
-      {/* Circular SVG Progress Ring + Remaining Calorie Debt */}
-      <div className="relative flex items-center justify-center py-0.5">
-        <div className="relative w-[172px] h-[172px] flex items-center justify-center">
+      {/* Compact Circular SVG Progress Ring + Remaining Calorie Debt */}
+      <div className="relative flex items-center justify-center">
+        <div className="relative w-[148px] h-[148px] flex items-center justify-center">
           <svg
             viewBox="0 0 180 180"
             className="w-full h-full"
             role="img"
-            aria-label={`Calorie debt progress: ${clampedPct.toFixed(1)}% cleared, ${remainingDebtRounded.toLocaleString()} kcal left`}
+            aria-label={
+              isNetSurplus
+                ? `Calorie debt status: +${Math.abs(cumDeficitRounded).toLocaleString()} kcal net surplus, ${remainingDebtRounded.toLocaleString()} kcal left`
+                : `Calorie debt progress: ${clampedPct.toFixed(1)}% cleared, ${remainingDebtRounded.toLocaleString()} kcal left`
+            }
           >
             <defs>
               <linearGradient id="cutledger-debt-ring" x1="0%" y1="0%" x2="100%" y2="100%">
@@ -152,7 +199,7 @@ export function HeroCountdownCard({
               cy="90"
               r={radius}
               fill="none"
-              stroke="#1C1C24"
+              stroke={isNetSurplus ? '#2B181E' : '#1C1C24'}
               strokeWidth="9"
             />
 
@@ -162,13 +209,13 @@ export function HeroCountdownCard({
               cy="90"
               r={radius - 9}
               fill="none"
-              stroke="#23232B"
+              stroke={isNetSurplus ? '#F43F5E' : '#23232B'}
               strokeWidth="0.75"
-              strokeOpacity="0.65"
+              strokeOpacity={isNetSurplus ? '0.35' : '0.65'}
             />
 
             {/* Active Progress Arc */}
-            {clampedPct > 0.05 && (
+            {!isNetSurplus && clampedPct > 0.05 && (
               <circle
                 cx="90"
                 cy="90"
@@ -186,19 +233,23 @@ export function HeroCountdownCard({
           </svg>
 
           {/* Center Readout */}
-          <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-4">
-            <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-teal-400 tabular-nums">
-              {clampedPct.toFixed(1)}% cleared
-            </span>
-            <span className="text-[31px] leading-none font-semibold tracking-tight text-zinc-50 tabular-nums mt-1.5">
+          <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-3.5">
+            {isNetSurplus ? (
+              <span className="text-[10px] font-semibold uppercase tracking-[0.05em] text-rose-400 tabular-nums leading-tight">
+                +{Math.abs(cumDeficitRounded).toLocaleString()} surplus
+              </span>
+            ) : (
+              <span className="text-[10px] font-semibold uppercase tracking-[0.06em] text-teal-400 tabular-nums leading-tight">
+                {clampedPct.toFixed(1)}% cleared
+              </span>
+            )}
+            <span className="text-[27px] leading-none font-semibold tracking-tight text-zinc-50 tabular-nums mt-1">
               {remainingDebtRounded.toLocaleString()}
             </span>
-            <span className="text-xs font-medium text-zinc-400 mt-1">kcal left</span>
-            {cumDeficitRounded !== 0 && (
-              <span className="text-[10px] font-medium text-zinc-500 tabular-nums mt-1">
-                {cumDeficitRounded > 0
-                  ? `${cumDeficitRounded.toLocaleString()} banked`
-                  : `+${Math.abs(cumDeficitRounded).toLocaleString()} added`}
+            <span className="text-[11px] font-medium text-zinc-400 mt-0.5">kcal left</span>
+            {cumDeficitRounded > 0 && (
+              <span className="text-[9.5px] font-medium text-zinc-500 tabular-nums mt-0.5">
+                -{cumDeficitRounded.toLocaleString()} banked
               </span>
             )}
           </div>
@@ -206,58 +257,95 @@ export function HeroCountdownCard({
       </div>
 
       {/* 3 Compact KPI Cells */}
-      <div className="relative grid grid-cols-3 gap-2">
-        <div className="rounded-xl bg-[#0D0D11] border border-[#202028] px-2.5 py-2.5 min-w-0">
+      <div className="relative grid grid-cols-3 gap-1.5 min-[360px]:gap-2">
+        <div className="rounded-xl bg-[#0D0D11] border border-[#202028] px-2 min-[360px]:px-2.5 py-2 min-w-0">
           <div className="text-[10px] font-medium uppercase tracking-[0.06em] text-zinc-500 truncate">
             Fat Left
           </div>
-          <div className="text-[15px] font-semibold text-zinc-100 tabular-nums mt-0.5 truncate">
+          <div className="text-[13.5px] min-[360px]:text-[15px] font-semibold text-zinc-100 tabular-nums mt-0.5 truncate">
             {summary.fatRemainingKg.toFixed(2)} kg
           </div>
-          <div className="text-[10px] text-zinc-500 tabular-nums mt-0.5 truncate">
-            {summary.pureFatLostKg >= 0.005
-              ? `-${summary.pureFatLostKg.toFixed(2)} kg lost`
-              : '0.00 kg lost'}
+          <div
+            className={`text-[9.5px] min-[360px]:text-[10px] tabular-nums mt-0.5 truncate ${
+              summary.pureFatLostKg < 0
+                ? 'text-rose-400'
+                : summary.pureFatLostKg >= 0.005
+                  ? 'text-teal-400/90'
+                  : 'text-zinc-500'
+            }`}
+          >
+            {summary.pureFatLostKg < 0
+              ? `+${Math.abs(summary.pureFatLostKg).toFixed(2)} kg gained`
+              : summary.pureFatLostKg >= 0.005
+                ? `-${summary.pureFatLostKg.toFixed(2)} kg lost`
+                : '0.00 kg lost'}
           </div>
         </div>
 
-        <div className="rounded-xl bg-[#0D0D11] border border-[#202028] px-2.5 py-2.5 min-w-0">
+        <div
+          className="rounded-xl bg-[#0D0D11] border border-[#202028] px-2 min-[360px]:px-2.5 py-2 min-w-0"
+          title="Estimated body fat % on glycogen-depleted dry lean mass"
+        >
           <div className="text-[10px] font-medium uppercase tracking-[0.06em] text-zinc-500 truncate">
-            Est. BF%
+            Dry BF%
           </div>
-          <div className="text-[15px] font-semibold text-zinc-100 tabular-nums mt-0.5 truncate">
+          <div className="text-[13.5px] min-[360px]:text-[15px] font-semibold text-zinc-100 tabular-nums mt-0.5 truncate">
             {summary.estBodyFatPct.toFixed(1)}%
           </div>
-          <div className="text-[10px] text-zinc-500 tabular-nums mt-0.5 truncate">
+          <div className="text-[9.5px] min-[360px]:text-[10px] text-zinc-500 tabular-nums mt-0.5 truncate">
             Goal {config.targetBodyFatPct.toFixed(1)}%
           </div>
         </div>
 
-        <div className="rounded-xl bg-[#0D0D11] border border-[#202028] px-2.5 py-2.5 min-w-0">
+        <div className="rounded-xl bg-[#0D0D11] border border-[#202028] px-2 min-[360px]:px-2.5 py-2 min-w-0">
           <div className="text-[10px] font-medium uppercase tracking-[0.06em] text-zinc-500 truncate">
             Finish
           </div>
           <div
-            className={`text-[15px] font-semibold tabular-nums mt-0.5 truncate ${
-              summary.projectedFinishDate || remainingDebtRounded <= 0
-                ? 'text-sky-300'
-                : 'text-zinc-300'
-            }`}
+            className={`text-[13.5px] min-[360px]:text-[15px] font-semibold tabular-nums mt-0.5 truncate ${finishValueClass}`}
           >
             {finishValue}
           </div>
-          <div className="text-[10px] text-zinc-500 tabular-nums mt-0.5 truncate">
-            {finishSubtext}
+          <div className="text-[9.5px] min-[360px]:text-[10px] text-zinc-500 tabular-nums mt-0.5 truncate">
+            {remainingDebtRounded > 0 &&
+            summary.projectedFinishDate &&
+            summary.daysRemainingAtPace != null ? (
+              <>
+                {summary.daysRemainingAtPace}d
+                <span className="hidden min-[360px]:inline"> · 7d</span> pace
+              </>
+            ) : (
+              finishSubtext
+            )}
           </div>
         </div>
       </div>
+
+      {/* Subtle What-If Simulator Trigger Pill (44px touch target, 320px-safe) */}
+      <button
+        type="button"
+        onClick={onOpenWhatIf}
+        className="relative w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#0D0D11] border border-[#23232B] hover:border-teal-500/35 text-zinc-200 flex items-center justify-between gap-2 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70 transition-transform"
+      >
+        <span className="inline-flex items-center gap-2 min-w-0">
+          <SlidersHorizontal className="w-3.5 h-3.5 text-teal-400 shrink-0" />
+          <span className="text-xs font-semibold text-zinc-200 whitespace-nowrap">What-If</span>
+          <span className="text-[11px] text-zinc-500 truncate hidden min-[360px]:inline">
+            · Social dinner or extra Padel
+          </span>
+        </span>
+        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-teal-300/90 whitespace-nowrap shrink-0">
+          <span>Simulate</span>
+          <ChevronRight className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+        </span>
+      </button>
 
       {/* Optional Refeed Advisory Link to Analytics */}
       {summary.refeedAdvisoryActive && (
         <button
           type="button"
           onClick={onOpenAnalytics}
-          className="relative w-full min-h-[44px] px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 flex items-center justify-between gap-2 text-left hover:bg-amber-500/15 active:scale-[0.99] transition"
+          className="relative w-full min-h-[44px] px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 flex items-center justify-between gap-2 text-left hover:bg-amber-500/15 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70 transition-transform"
         >
           <div className="flex items-center gap-2 min-w-0">
             <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
@@ -276,7 +364,7 @@ export function HeroCountdownCard({
 
       {/* Optional 1-Tap Live TDEE Recalibration Banner */}
       {showRecalibration && (
-        <div className="relative rounded-xl bg-sky-500/[0.08] border border-sky-500/25 px-3 py-2.5 flex items-center justify-between gap-2.5">
+        <div className="relative rounded-xl bg-sky-500/[0.08] border border-sky-500/25 px-3 py-2 flex items-center justify-between gap-2.5">
           <div className="flex items-start gap-2 min-w-0">
             <RefreshCw className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
             <div className="min-w-0">
@@ -293,11 +381,24 @@ export function HeroCountdownCard({
           </div>
           <button
             type="button"
-            onClick={onApplyRecalibration}
-            className="min-h-[44px] px-3.5 rounded-xl bg-sky-500 hover:bg-sky-400 active:scale-[0.97] text-zinc-950 font-semibold text-xs whitespace-nowrap shrink-0 transition"
+            onClick={handleApplyClick}
+            className="min-h-[44px] px-3.5 rounded-xl bg-sky-500 hover:bg-sky-400 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70 text-zinc-950 font-semibold text-xs whitespace-nowrap shrink-0 transition-transform"
           >
             Apply
           </button>
+        </div>
+      )}
+
+      {/* Clean Post-Recalibration Confirmation (once prompt dismisses) */}
+      {!showRecalibration && appliedBaseBurn !== null && appliedBaseBurn === config.baseBurnKcal && (
+        <div
+          role="status"
+          className="relative rounded-xl bg-emerald-500/10 border border-emerald-500/25 px-3 py-2 flex items-center gap-2 text-xs text-emerald-200 tabular-nums"
+        >
+          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          <span className="truncate">
+            Base burn recalibrated to {config.baseBurnKcal.toLocaleString()} kcal
+          </span>
         </div>
       )}
     </section>

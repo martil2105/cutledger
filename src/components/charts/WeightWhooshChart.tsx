@@ -76,8 +76,8 @@ function WeightTooltip({
           : 'text-sky-300';
 
   return (
-    <div className="rounded-xl bg-[#0D0D12]/95 border border-[#2A2A35] px-3 py-2.5 shadow-2xl backdrop-blur-md text-xs min-w-[172px]">
-      <div className="font-semibold text-zinc-100 tabular-nums mb-1.5 pb-1 border-b border-[#23232B]">
+    <div className="rounded-xl bg-[#0D0D12]/95 border border-[#2A2A35] px-3 py-2.5 shadow-2xl backdrop-blur-md text-xs min-w-[144px] max-w-[220px]">
+      <div className="font-semibold text-zinc-100 tabular-nums mb-1.5 pb-1 border-b border-[#23232B] whitespace-nowrap">
         Day {pt.cutDay} · {formatShortDate(pt.date)}
       </div>
       <div className="space-y-1 tabular-nums">
@@ -232,21 +232,21 @@ export function WeightWhooshChart({
 
   return (
     <section
-      aria-label="Predicted vs Actual Weight Whoosh Detector"
-      className="rounded-2xl bg-[#121216] border border-[#23232B] p-4 overflow-hidden"
+      aria-label="Weight vs Predicted Whoosh Detector"
+      className="rounded-2xl bg-[#121216] border border-[#23232B] p-4"
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
             <Scale className="w-4 h-4 text-sky-400 shrink-0" />
-            <h2 className="text-[15px] font-semibold tracking-tight text-zinc-100 truncate">
-              Predicted vs. Actual Weight
+            <h2 className="text-[14px] min-[360px]:text-[15px] font-semibold tracking-tight text-zinc-100">
+              Weight vs. Predicted
             </h2>
           </div>
           <p className="text-[13px] leading-snug text-zinc-400 mt-1">{takeaway}</p>
         </div>
-        <span className="shrink-0 rounded-full bg-zinc-900 border border-[#23232B] px-2.5 py-0.5 text-[11px] font-medium text-zinc-300">
-          Whoosh Radar
+        <span className="shrink-0 rounded-full bg-zinc-900 border border-[#23232B] px-2 py-0.5 min-[360px]:px-2.5 text-[10.5px] min-[360px]:text-[11px] font-medium text-zinc-300 whitespace-nowrap">
+          Whoosh
         </span>
       </div>
 
@@ -284,7 +284,7 @@ export function WeightWhooshChart({
             <button
               type="button"
               onClick={onLoadDemo}
-              className="mt-3 min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-[#2A2A35] px-4 py-2 text-xs font-medium text-zinc-200 transition active:scale-[0.98]"
+              className="mt-3 min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-[#2A2A35] px-4 py-2 text-xs font-medium text-zinc-200 active:scale-[0.97] transition-transform"
             >
               <Play className="w-3.5 h-3.5 text-sky-400" />
               Preview 21-Day Demo
@@ -310,13 +310,14 @@ export function WeightWhooshChart({
               />
               <YAxis
                 domain={yDomain}
-                width={40}
+                width={44}
                 tickFormatter={(v: number) => v.toFixed(1)}
                 tick={{ fill: '#71717A', fontSize: 10 }}
                 axisLine={false}
                 tickLine={false}
               />
               <Tooltip
+                wrapperStyle={{ zIndex: 30, pointerEvents: 'none' }}
                 content={(props) => (
                   <WeightTooltip
                     active={props.active}
@@ -333,7 +334,11 @@ export function WeightWhooshChart({
                 stroke="#E4E4E7"
                 strokeWidth={1.75}
                 strokeDasharray="4 4"
-                dot={false}
+                dot={
+                  data.length <= 1
+                    ? { r: 3.5, fill: '#E4E4E7', stroke: '#09090B', strokeWidth: 1 }
+                    : false
+                }
                 activeDot={{ r: 3.5, fill: '#E4E4E7', stroke: '#09090B', strokeWidth: 1.5 }}
                 connectNulls
                 isAnimationActive={false}

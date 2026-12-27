@@ -1,12 +1,18 @@
 import type {
   BodyFatMilestone,
   ComputedDayMetrics,
+  CutIntelligence,
+  CutPhase,
   CutSummary,
   DayEntry,
   DayStatus,
+  HungerLagInsight,
   PlannedBurndownPoint,
   RecalibrationAdvice,
   UserConfig,
+  WeeklyPaceInsight,
+  WhatIfSimulation,
+  YesterdayRescueStatus,
 } from '../types';
 import { addDays, daysBetween, getTodayIso } from '../utils/dates';
 import {
@@ -24,6 +30,11 @@ const LIVE_TDEE_MIN_SPAN_DAYS = 7;
 const LIVE_TDEE_MIN_CLOSED_DAYS = 10;
 const RECALIBRATION_THRESHOLD_KCAL = 150;
 const RECALIBRATION_MAX_STEP_KCAL = 100;
+const DIET_FATIGUE_MIN_OBSERVATIONS = 3;
+const MAX_PROJECTED_FINISH_DAYS = 365;
+const CUT_INTELLIGENCE_MIN_CLOSED_DAYS = 7;
+const HIGH_OUTPUT_DEFICIT_THRESHOLD_KCAL = 1300;
+const HUNGER_LAG_THRESHOLD = 0.4;
 
 function mean(values: number[]): number {
   return values.reduce((acc, v) => acc + v, 0) / values.length;
@@ -109,7 +120,9 @@ function computePlannedCurve(config: UserConfig, currentCutDay: number): Planned
     maxDays,
     Math.max(
       60,
-      config.phases.sprintDays + config.phases.refeedDays + 14,
+      Math.floor(Math.max(0, config.phases.sprintDays)) +
+        Math.floor(Math.max(0, config.phases.refeedDays)) +
+        14,
       currentCutDay + 14,
     ),
   );
@@ -141,6 +154,286 @@ function computePlannedCurve(config: UserConfig, currentCutDay: number): Planned
   return points;
 }
 
+function computeWeeklyPaceInsight(
+  rolling7dDeficitKcal: number | null,
+  referenceWeightKg: number,
+  phase: CutPhase,
+): WeeklyPaceInsight | null {
+  if (rolling7dDeficitKcal === null || referenceWeightKg <= 0) {
+    return null;
+  }
+
+  const weeklyFatLossKg = (rolling7dDeficitKcal * 7) / KCAL_PER_KG_FAT;
+  const weeklyPacePctBw = (weeklyFatLossKg / referenceWeightKg) * 100;
+
+  if (phase === 'refeed') {
+    return {
+      weeklyFatLossKg,
+      weeklyPacePctBw,
+      referenceWeightKg,
+      phase,
+      status: 'neutral',
+      badgeLabel: 'Maintenance / Glycogen Reset',
+      detailLine: 'Deliberate refeed phase — lean-mass loss guardrails paused',
+    };
+  }
+
+  if (phase === 'sprint') {
+    if (weeklyPacePctBw > 1.7) {
+      return {
+        weeklyFatLossKg,
+        weeklyPacePctBw,
+        referenceWeightKg,
+        phase,
+        status: 'warning',
+        badgeLabel: 'Aggressive — watch recovery',
+        detailLine: 'Above 1.7%/wk sprint ceiling — monitor biofeedback & protein',
+      };
+    }
+    if (weeklyPacePctBw >= 1.1) {
+      return {
+        weeklyFatLossKg,
+        weeklyPacePctBw,
+        referenceWeightKg,
+        phase,
+        status: 'optimal',
+        badgeLabel: 'Optimal sprint',
+        detailLine: 'On target inside the 1.1–1.7%/wk short-term sprint band',
+      };
+    }
+    return {
+      weeklyFatLossKg,
+      weeklyPacePctBw,
+      referenceWeightKg,
+      phase,
+      status: 'below',
+      badgeLabel: 'Below sprint pace',
+      detailLine: 'Under 1.1%/wk sprint target — room to tighten if recovery allows',
+    };
+  }
+
+  // Moderate phase
+  if (weeklyPacePctBw > 1.1) {
+    return {
+      weeklyFatLossKg,
+      weeklyPacePctBw,
+      referenceWeightKg,
+      phase,
+      status: 'warning',
+      badgeLabel: 'Faster than moderate guardrail',
+      detailLine: 'Above 1.1%/wk moderate ceiling — ease deficit to protect lean mass',
+    };
+  }
+  if (weeklyPacePctBw > 1.0) {
+    return {
+      weeklyFatLossKg,
+      weeklyPacePctBw,
+      referenceWeightKg,
+      phase,
+      status: 'optimal',
+      badgeLabel: 'Upper guardrail',
+      detailLine: 'Near 1.0%/wk muscle-safe ceiling — keep daily protein locked in',
+    };
+  }
+  if (weeklyPacePctBw >= 0.5) {
+    return {
+      weeklyFatLossKg,
+      weeklyPacePctBw,
+      referenceWeightKg,
+      phase,
+      status: 'optimal',
+      badgeLabel: 'Muscle-safe zone',
+      detailLine: 'Dialed into the 0.5–1.0%/wk sustainable fat-loss zone',
+    };
+  }
+  return {
+    weeklyFatLossKg,
+    weeklyPacePctBw,
+    referenceWeightKg,
+    phase,
+    status: 'below',
+    badgeLabel: 'Conservative pace',
+    detailLine:
+      weeklyPacePctBw < 0
+        ? 'Net surplus over the last 7 closed days — fat loss paused'
+        : 'Below 0.5%/wk target — normal right after a refeed block',
+  };
+}
+
+function computeHungerLagInsight(daysUpToToday: ComputedDayMetrics[]): HungerLagInsight {
+  const highOutputNextHungers: number[] = [];
+  const standardNextHungers: number[] = [];
+  const padelNextHungers: number[] = [];
+  const nonPadelNextHungers: number[] = [];
+
+  for (let i = 0; i < daysUpToToday.length - 1; i++) {
+    const prev = daysUpToToday[i];
+    const next = daysUpToToday[i + 1];
+
+    // Strict consecutive calendar-day pairs only (immune to multi-day gaps)
+    if (daysBetween(prev.date, next.date) !== 1) continue;
+    if (prev.status !== 'closed' || next.preMealHunger === null) continue;
+
+    const isPadel = prev.activities !== null && prev.activities.padel !== 'off';
+    const isHighDeficit =
+      prev.deficitKcal !== null && prev.deficitKcal >= HIGH_OUTPUT_DEFICIT_THRESHOLD_KCAL;
+    const isHighOutput = isPadel || isHighDeficit;
+
+    if (isHighOutput) {
+      highOutputNextHungers.push(next.preMealHunger);
+    } else {
+      standardNextHungers.push(next.preMealHunger);
+    }
+
+    if (isPadel) {
+      padelNextHungers.push(next.preMealHunger);
+    } else {
+      nonPadelNextHungers.push(next.preMealHunger);
+    }
+  }
+
+  const highOutputSampleCount = highOutputNextHungers.length;
+  const standardSampleCount = standardNextHungers.length;
+  const hasEnoughData = highOutputSampleCount >= 2 && standardSampleCount >= 2;
+
+  const avgNextDayHungerHighOutput =
+    highOutputSampleCount > 0 ? mean(highOutputNextHungers) : null;
+  const avgNextDayHungerStandard =
+    standardSampleCount > 0 ? mean(standardNextHungers) : null;
+
+  if (!hasEnoughData || avgNextDayHungerHighOutput === null || avgNextDayHungerStandard === null) {
+    return {
+      hasEnoughData: false,
+      highOutputSampleCount,
+      standardSampleCount,
+      avgNextDayHungerHighOutput,
+      avgNextDayHungerStandard,
+      hungerDelta: null,
+      drivenByPadel: false,
+      lagDetected: false,
+      headline: 'Building hunger baseline',
+      observation: 'Log at least 2 high-output and 2 standard day pairs to detect 24h hunger lag',
+    };
+  }
+
+  const hungerDelta = avgNextDayHungerHighOutput - avgNextDayHungerStandard;
+  const lagDetected = hungerDelta >= HUNGER_LAG_THRESHOLD;
+
+  const padelVsStandardDelta =
+    padelNextHungers.length >= 2 ? mean(padelNextHungers) - avgNextDayHungerStandard : null;
+  const padelVsNonPadelDelta =
+    padelNextHungers.length >= 2 && nonPadelNextHungers.length >= 2
+      ? mean(padelNextHungers) - mean(nonPadelNextHungers)
+      : null;
+
+  const drivenByPadel =
+    lagDetected &&
+    padelVsStandardDelta !== null &&
+    padelVsStandardDelta >= HUNGER_LAG_THRESHOLD &&
+    (padelVsNonPadelDelta === null || padelVsNonPadelDelta >= 0.3);
+
+  if (lagDetected) {
+    const deltaStr = `+${hungerDelta.toFixed(1)}`;
+    return {
+      hasEnoughData: true,
+      highOutputSampleCount,
+      standardSampleCount,
+      avgNextDayHungerHighOutput,
+      avgNextDayHungerStandard,
+      hungerDelta,
+      drivenByPadel,
+      lagDetected: true,
+      headline: drivenByPadel ? 'Post-Padel hunger lag' : 'High-output hunger lag',
+      observation: drivenByPadel
+        ? `Hunger averages ${deltaStr} higher the day after Padel — consider +200 kcal dinner buffer`
+        : `Hunger averages ${deltaStr} higher the day after high-output days — consider +200 kcal dinner buffer`,
+    };
+  }
+
+  return {
+    hasEnoughData: true,
+    highOutputSampleCount,
+    standardSampleCount,
+    avgNextDayHungerHighOutput,
+    avgNextDayHungerStandard,
+    hungerDelta,
+    drivenByPadel: false,
+    lagDetected: false,
+    headline: 'Next-day hunger steady',
+    observation: 'No strong next-day hunger lag detected',
+  };
+}
+
+/**
+ * Pure, zero-mutation What-If Simulator.
+ * Positive deltaKcal = extra intake/surplus (increases remaining debt).
+ * Negative deltaKcal = extra activity burn/deficit (reduces remaining debt).
+ */
+export function simulateWhatIf(summary: CutSummary, deltaKcal: number): WhatIfSimulation {
+  const safeDelta = Number.isFinite(deltaKcal) ? deltaKcal : 0;
+  const baselineRemainingDebtKcal = summary.remainingDebtKcal;
+  const simulatedRemainingDebtKcal = Math.max(0, baselineRemainingDebtKcal + safeDelta);
+
+  const hasPositiveRolling =
+    summary.rolling7dDeficitKcal !== null && summary.rolling7dDeficitKcal > 0;
+  const paceSource: 'rolling7d' | 'plannedPhase' = hasPositiveRolling
+    ? 'rolling7d'
+    : 'plannedPhase';
+  const paceUsedKcalPerDay = hasPositiveRolling
+    ? summary.rolling7dDeficitKcal!
+    : summary.plannedDeficitTodayKcal > 0
+      ? summary.plannedDeficitTodayKcal
+      : 600;
+
+  const rawBaselineDays =
+    baselineRemainingDebtKcal <= 0
+      ? 0
+      : Math.ceil(baselineRemainingDebtKcal / paceUsedKcalPerDay);
+  const rawSimulatedDays =
+    simulatedRemainingDebtKcal <= 0
+      ? 0
+      : Math.ceil(simulatedRemainingDebtKcal / paceUsedKcalPerDay);
+
+  const baselineDaysRemaining =
+    rawBaselineDays <= MAX_PROJECTED_FINISH_DAYS ? rawBaselineDays : null;
+  const simulatedDaysRemaining =
+    rawSimulatedDays <= MAX_PROJECTED_FINISH_DAYS ? rawSimulatedDays : null;
+
+  const rawExactDelta =
+    paceUsedKcalPerDay > 0
+      ? Math.round(
+          ((simulatedRemainingDebtKcal - baselineRemainingDebtKcal) / paceUsedKcalPerDay) * 10,
+        ) / 10
+      : null;
+  const deltaDaysExact = rawExactDelta === 0 ? 0 : rawExactDelta;
+
+  const baselineFinishDate =
+    baselineDaysRemaining !== null ? addDays(summary.todayDate, baselineDaysRemaining) : null;
+  const simulatedFinishDate =
+    simulatedDaysRemaining !== null ? addDays(summary.todayDate, simulatedDaysRemaining) : null;
+
+  const neutralize3DayExtraPerDayKcal = Math.round(safeDelta / 3) || 0;
+  const neutralize3DayDailyDeficitKcal = Math.max(
+    0,
+    Math.round(paceUsedKcalPerDay + safeDelta / 3),
+  );
+
+  return {
+    deltaKcal: safeDelta,
+    baselineRemainingDebtKcal,
+    simulatedRemainingDebtKcal,
+    paceUsedKcalPerDay,
+    paceSource,
+    baselineDaysRemaining,
+    simulatedDaysRemaining,
+    deltaDaysExact,
+    baselineFinishDate,
+    simulatedFinishDate,
+    neutralize3DayDailyDeficitKcal,
+    neutralize3DayExtraPerDayKcal,
+  };
+}
+
 export function computeCutSummary(
   config: UserConfig,
   entries: Record<string, DayEntry>,
@@ -167,6 +460,7 @@ export function computeCutSummary(
 
   const entryDates = Object.keys(entries).sort();
   const days: ComputedDayMetrics[] = [];
+  const avgBaseBurnSnapshotByDate = new Map<string, number>();
 
   let cumDeficitKcal = 0;
   let lastEwma: number | null = null;
@@ -190,7 +484,8 @@ export function computeCutSummary(
       const cutDay = daysBetween(config.startDate, date) + 1;
       const entry = entries[date];
 
-      const isClosed = entry !== undefined && entry.status === 'closed' && entry.evening !== undefined;
+      const isClosed =
+        entry !== undefined && entry.status === 'closed' && entry.evening !== undefined;
       const status: DayStatus = isClosed ? 'closed' : entry !== undefined ? 'open' : 'unlogged';
 
       const phase = isClosed
@@ -237,7 +532,7 @@ export function computeCutSummary(
           ? (estFatMassKg / (estLeanMassKg + estFatMassKg)) * 100
           : 0;
 
-      // EWMA across EVERY day with morningWeightKg != null (both open and closed)
+      // EWMA across EVERY day with morningWeightKg != null (both open and closed, continuous across gaps)
       let ewmaWeightKg: number | null = null;
       if (morningWeightKg !== null) {
         lastEwma =
@@ -252,7 +547,6 @@ export function computeCutSummary(
       const weightVsPredictedKg =
         ewmaWeightKg !== null ? ewmaWeightKg - predictedWeightKg : null;
 
-      // Push partial metrics first, or compute rolling 7d & 14d including today
       const currentDayMetric: ComputedDayMetrics = {
         date,
         cutDay,
@@ -315,25 +609,40 @@ export function computeCutSummary(
 
       const rolling7dHunger = hungerValues.length > 0 ? mean(hungerValues) : null;
       const rolling7dBiofeedback = bioValues.length > 0 ? mean(bioValues) : null;
-      const consecutiveHighHungerDays =
-        rolling7dHunger !== null && rolling7dHunger >= 4.0
-          ? prevConsecutiveHighHungerDays + 1
-          : 0;
+
+      let consecutiveHighHungerDays: number;
+      if (preMealHunger !== null) {
+        consecutiveHighHungerDays =
+          rolling7dHunger !== null && rolling7dHunger >= 4.0
+            ? prevConsecutiveHighHungerDays + 1
+            : 0;
+      } else if (status === 'open') {
+        consecutiveHighHungerDays =
+          rolling7dHunger !== null && rolling7dHunger >= 4.0
+            ? prevConsecutiveHighHungerDays
+            : 0;
+      } else {
+        consecutiveHighHungerDays = 0;
+      }
       prevConsecutiveHighHungerDays = consecutiveHighHungerDays;
 
+      const hasMinHungerObs = hungerValues.length >= DIET_FATIGUE_MIN_OBSERVATIONS;
+      const hasMinBioObs = bioValues.length >= DIET_FATIGUE_MIN_OBSERVATIONS;
       const refeedAdvisory =
-        (rolling7dHunger !== null &&
+        (hasMinHungerObs &&
+          hasMinBioObs &&
+          rolling7dHunger !== null &&
           rolling7dBiofeedback !== null &&
           rolling7dHunger >= 3.6 &&
           rolling7dBiofeedback <= 2.6) ||
-        consecutiveHighHungerDays >= 3;
+        (hasMinHungerObs && consecutiveHighHungerDays >= 3);
 
       currentDayMetric.rolling7dHunger = rolling7dHunger;
       currentDayMetric.rolling7dBiofeedback = rolling7dBiofeedback;
       currentDayMetric.consecutiveHighHungerDays = consecutiveHighHungerDays;
       currentDayMetric.refeedAdvisory = refeedAdvisory;
 
-      // E. Rolling 14-day Back-Calculated Live TDEE (unlocked Day 15+)
+      // E. Rolling 14-day Back-Calculated Live TDEE (unlocked Day 15+, true calendar deltaDays)
       if (currentDayMetric.liveTdeeUnlocked) {
         const tdeeWindowStart = addDays(date, -14);
         let t0: ComputedDayMetrics | null = null;
@@ -357,12 +666,14 @@ export function computeCutSummary(
                 d.date <= date &&
                 d.status === 'closed' &&
                 d.intakeKcal !== null &&
-                d.estBurnKcal !== null,
+                d.estBurnKcal !== null &&
+                d.baseBurnUsed !== null,
             );
 
             if (closedInWindow.length >= LIVE_TDEE_MIN_CLOSED_DAYS) {
               const avgIntake = mean(closedInWindow.map((d) => d.intakeKcal!));
               const avgEstBurn = mean(closedInWindow.map((d) => d.estBurnKcal!));
+              const avgBaseBurnSnapshot = mean(closedInWindow.map((d) => d.baseBurnUsed!));
               const liveTdee =
                 avgIntake + ((t0.ewmaWeightKg! - tEnd.ewmaWeightKg!) * KCAL_PER_KG_FAT) / deltaDays;
 
@@ -370,6 +681,7 @@ export function computeCutSummary(
               currentDayMetric.rolling14dAvgEstBurnKcal = avgEstBurn;
               currentDayMetric.liveTdeeKcal = liveTdee;
               currentDayMetric.liveTdeeDeltaKcal = liveTdee - avgEstBurn;
+              avgBaseBurnSnapshotByDate.set(date, avgBaseBurnSnapshot);
             }
           }
         }
@@ -377,11 +689,19 @@ export function computeCutSummary(
     }
   }
 
-  // Summary aggregations
-  const closedDays = days.filter((d) => d.status === 'closed' && d.deficitKcal !== null);
+  // Summary aggregations strictly bounded to dates <= todayDate for temporal consistency
+  const daysUpToToday = days.filter((d) => d.date <= todayDate);
+  const closedDays = daysUpToToday.filter((d) => d.status === 'closed' && d.deficitKcal !== null);
   const closedDaysCount = closedDays.length;
 
-  const summaryRemainingDebtKcal = Math.max(0, config.startingCalorieDebtKcal - cumDeficitKcal);
+  const latestDay =
+    daysUpToToday.length > 0 ? daysUpToToday[daysUpToToday.length - 1] : null;
+  const summaryCumDeficitKcal = latestDay?.cumDeficitKcal ?? 0;
+
+  const summaryRemainingDebtKcal = Math.max(
+    0,
+    config.startingCalorieDebtKcal - summaryCumDeficitKcal,
+  );
   const debtProgressPct =
     config.startingCalorieDebtKcal > 0
       ? clamp(
@@ -393,7 +713,7 @@ export function computeCutSummary(
         )
       : 100;
   const fatRemainingKg = summaryRemainingDebtKcal / KCAL_PER_KG_FAT;
-  const pureFatLostKg = cumDeficitKcal / KCAL_PER_KG_FAT;
+  const pureFatLostKg = summaryCumDeficitKcal / KCAL_PER_KG_FAT;
   const estFatMassKg = Math.max(0, startFatMassKg - pureFatLostKg);
   const estBodyFatPct =
     estLeanMassKg + estFatMassKg > 0
@@ -402,26 +722,22 @@ export function computeCutSummary(
 
   let latestWeightKg: number | null = null;
   let latestEwmaWeightKg: number | null = null;
-  for (let i = days.length - 1; i >= 0; i--) {
-    if (latestWeightKg === null && days[i].morningWeightKg !== null) {
-      latestWeightKg = days[i].morningWeightKg;
+  for (let i = daysUpToToday.length - 1; i >= 0; i--) {
+    if (latestWeightKg === null && daysUpToToday[i].morningWeightKg !== null) {
+      latestWeightKg = daysUpToToday[i].morningWeightKg;
     }
-    if (latestEwmaWeightKg === null && days[i].ewmaWeightKg !== null) {
-      latestEwmaWeightKg = days[i].ewmaWeightKg;
+    if (latestEwmaWeightKg === null && daysUpToToday[i].ewmaWeightKg !== null) {
+      latestEwmaWeightKg = daysUpToToday[i].ewmaWeightKg;
     }
     if (latestWeightKg !== null && latestEwmaWeightKg !== null) break;
   }
-
-  // Reference day for latest summary metrics: todayDate if present, otherwise last day up to todayDate (or last day overall)
-  const latestDay =
-    [...days].reverse().find((d) => d.date <= todayDate) ?? days[days.length - 1] ?? null;
 
   const latestPredictedWeightKg = latestDay ? latestDay.predictedWeightKg : config.startWeightKg;
   const latestWeightVsPredictedKg =
     latestDay?.weightVsPredictedKg ??
     (latestEwmaWeightKg !== null ? latestEwmaWeightKg - latestPredictedWeightKg : null);
 
-  // F. Projected Finish Date from rolling 7d mean deficit (up to last 7 closed days)
+  // F. Projected Finish Date from rolling 7d mean deficit (up to last 7 closed days <= todayDate)
   const last7Closed = closedDays.slice(-7);
   const rolling7dDeficitKcal =
     last7Closed.length > 0 ? mean(last7Closed.map((d) => d.deficitKcal!)) : null;
@@ -432,11 +748,14 @@ export function computeCutSummary(
     daysRemainingAtPace = 0;
     projectedFinishDate = todayDate;
   } else if (rolling7dDeficitKcal !== null && rolling7dDeficitKcal > 0) {
-    daysRemainingAtPace = Math.ceil(summaryRemainingDebtKcal / rolling7dDeficitKcal);
-    projectedFinishDate = addDays(todayDate, daysRemainingAtPace);
+    const estDays = Math.ceil(summaryRemainingDebtKcal / rolling7dDeficitKcal);
+    if (estDays <= MAX_PROJECTED_FINISH_DAYS) {
+      daysRemainingAtPace = estDays;
+      projectedFinishDate = addDays(todayDate, estDays);
+    }
   }
 
-  // J. Protein streak & hit rate across closed days
+  // J. Protein streak & hit rate across closed days <= todayDate
   let proteinStreakDays = 0;
   for (let i = closedDays.length - 1; i >= 0; i--) {
     if (closedDays[i].hitProtein === true) {
@@ -454,7 +773,7 @@ export function computeCutSummary(
   const latestRolling7dBiofeedback = latestDay?.rolling7dBiofeedback ?? null;
   const refeedAdvisoryActive = latestDay?.refeedAdvisory ?? false;
 
-  // E. Recalibration advice
+  // E. Recalibration advice — accounts for already-applied config.baseBurnKcal adjustments
   const unlocked = currentCutDay >= LIVE_TDEE_UNLOCK_DAY;
   let recalibration: RecalibrationAdvice = {
     unlocked,
@@ -473,21 +792,50 @@ export function computeCutSummary(
     latestDay.liveTdeeKcal !== null &&
     latestDay.rolling14dAvgEstBurnKcal !== null
   ) {
-    const rawDelta = latestDay.liveTdeeKcal - latestDay.rolling14dAvgEstBurnKcal;
-    const shouldPrompt = Math.abs(rawDelta) >= RECALIBRATION_THRESHOLD_KCAL;
+    const avgBaseBurnSnapshot =
+      avgBaseBurnSnapshotByDate.get(latestDay.date) ?? config.baseBurnKcal;
+    const effectiveAvgBurn =
+      latestDay.rolling14dAvgEstBurnKcal + (config.baseBurnKcal - avgBaseBurnSnapshot);
+    const effectiveDelta = latestDay.liveTdeeKcal - effectiveAvgBurn;
+    const shouldPrompt = Math.abs(effectiveDelta) >= RECALIBRATION_THRESHOLD_KCAL;
+
     recalibration = {
       unlocked: true,
       unlockDay: LIVE_TDEE_UNLOCK_DAY,
       currentCutDay,
       liveTdeeKcal: latestDay.liveTdeeKcal,
-      avgEstBurnKcal: latestDay.rolling14dAvgEstBurnKcal,
-      rawDeltaKcal: rawDelta,
+      avgEstBurnKcal: effectiveAvgBurn,
+      rawDeltaKcal: effectiveDelta,
       suggestedAdjustmentKcal: shouldPrompt
-        ? clamp(Math.round(rawDelta), -RECALIBRATION_MAX_STEP_KCAL, RECALIBRATION_MAX_STEP_KCAL)
+        ? clamp(
+            Math.round(effectiveDelta),
+            -RECALIBRATION_MAX_STEP_KCAL,
+            RECALIBRATION_MAX_STEP_KCAL,
+          )
         : null,
       shouldPrompt,
     };
   }
+
+  // Unclosed Yesterday rescue status
+  const yesterdayDate = addDays(todayDate, -1);
+  const yesterdayEntry = entries[yesterdayDate];
+  let yesterdayRescue: YesterdayRescueStatus | null = null;
+  if (yesterdayEntry?.status === 'open') {
+    yesterdayRescue = { yesterdayDate, reason: 'open' };
+  } else if (!yesterdayEntry && entryDates.some((d) => d < yesterdayDate)) {
+    yesterdayRescue = { yesterdayDate, reason: 'missing' };
+  }
+
+  // Cut Intelligence (Weekly Pace & Muscle-Safety Gauge + 24h Hunger Lag Detector)
+  const referenceWeightKg = latestEwmaWeightKg ?? latestWeightKg ?? config.startWeightKg;
+  const cutIntelligence: CutIntelligence = {
+    unlocked: closedDaysCount >= CUT_INTELLIGENCE_MIN_CLOSED_DAYS,
+    closedDaysCount,
+    minClosedDaysRequired: CUT_INTELLIGENCE_MIN_CLOSED_DAYS,
+    weeklyPace: computeWeeklyPaceInsight(rolling7dDeficitKcal, referenceWeightKg, currentPhase),
+    hungerLag: computeHungerLagInsight(daysUpToToday),
+  };
 
   return {
     todayDate,
@@ -501,7 +849,7 @@ export function computeCutSummary(
     estLeanMassKg,
     impliedTargetWeightKg,
 
-    cumDeficitKcal,
+    cumDeficitKcal: summaryCumDeficitKcal,
     remainingDebtKcal: summaryRemainingDebtKcal,
     debtProgressPct,
     fatRemainingKg,
@@ -528,5 +876,8 @@ export function computeCutSummary(
     recalibration,
     milestones,
     plannedCurve,
+
+    yesterdayRescue,
+    cutIntelligence,
   };
 }

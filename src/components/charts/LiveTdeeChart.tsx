@@ -72,8 +72,8 @@ function TdeeTooltip({
         : 'text-teal-300';
 
   return (
-    <div className="rounded-xl bg-[#0D0D12]/95 border border-[#2A2A35] px-3 py-2.5 shadow-2xl backdrop-blur-md text-xs min-w-[180px]">
-      <div className="font-semibold text-zinc-100 tabular-nums mb-1.5 pb-1 border-b border-[#23232B]">
+    <div className="rounded-xl bg-[#0D0D12]/95 border border-[#2A2A35] px-3 py-2.5 shadow-2xl backdrop-blur-md text-xs min-w-[144px] max-w-[220px]">
+      <div className="font-semibold text-zinc-100 tabular-nums mb-1.5 pb-1 border-b border-[#23232B] whitespace-nowrap">
         Day {pt.cutDay} · {formatShortDate(pt.date)}
       </div>
       <div className="space-y-1 tabular-nums">
@@ -167,7 +167,8 @@ export function LiveTdeeChart({
 
   const lockTarget = Math.max(1, recalibration.unlockDay - 1);
   const clampedDay = Math.max(0, Math.min(recalibration.currentCutDay, lockTarget));
-  const lockProgressPct = Math.round((clampedDay / lockTarget) * 100);
+  const daysUntilUnlock = Math.max(0, recalibration.unlockDay - recalibration.currentCutDay);
+  const lockProgressPct = Math.round((clampedDay / Math.max(1, recalibration.unlockDay)) * 100);
 
   const handleRecalibrateClick = () => {
     onApplyRecalibration();
@@ -215,30 +216,35 @@ export function LiveTdeeChart({
 
   const suggestedAdj = recalibration.suggestedAdjustmentKcal;
   const rawDelta = recalibration.rawDeltaKcal;
+  const showRecalibrateCta =
+    recalibration.shouldPrompt &&
+    suggestedAdj !== null &&
+    rawDelta !== null &&
+    !hasAppliedRecalibration;
 
   return (
     <section
       aria-label="Back-Calculated Live TDEE Curve"
-      className="rounded-2xl bg-[#121216] border border-[#23232B] p-4 overflow-hidden"
+      className="rounded-2xl bg-[#121216] border border-[#23232B] p-4"
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
             <Activity className="w-4 h-4 text-sky-400 shrink-0" />
-            <h2 className="text-[15px] font-semibold tracking-tight text-zinc-100 truncate">
-              Back-Calculated Live TDEE
+            <h2 className="text-[14px] min-[360px]:text-[15px] font-semibold tracking-tight text-zinc-100">
+              Live TDEE Curve
             </h2>
           </div>
           <p className="text-[13px] leading-snug text-zinc-400 mt-1">{takeaway}</p>
         </div>
 
         {!recalibration.unlocked ? (
-          <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-zinc-900 border border-[#2A2A35] px-2.5 py-0.5 text-[11px] font-medium text-zinc-300 tabular-nums">
-            <Lock className="w-3 h-3 text-amber-400" />
+          <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-zinc-900 border border-[#2A2A35] px-2 py-0.5 min-[360px]:px-2.5 text-[10.5px] min-[360px]:text-[11px] font-medium text-zinc-300 tabular-nums whitespace-nowrap">
+            <Lock className="w-3 h-3 text-amber-400 shrink-0" />
             Day {clampedDay}/{lockTarget}
           </span>
         ) : (
-          <span className="shrink-0 rounded-full bg-sky-500/10 border border-sky-500/20 px-2.5 py-0.5 text-[11px] font-medium text-sky-300 tabular-nums">
+          <span className="shrink-0 rounded-full bg-sky-500/10 border border-sky-500/20 px-2 py-0.5 min-[360px]:px-2.5 text-[10.5px] min-[360px]:text-[11px] font-medium text-sky-300 tabular-nums whitespace-nowrap">
             Base {config.baseBurnKcal.toLocaleString()}
           </span>
         )}
@@ -257,8 +263,7 @@ export function LiveTdeeChart({
                 </div>
                 <div className="text-[11px] text-zinc-400 tabular-nums">
                   Progress: Day {clampedDay} / {lockTarget} ·{' '}
-                  {Math.max(0, recalibration.unlockDay - recalibration.currentCutDay)}d until
-                  unlock
+                  {daysUntilUnlock === 1 ? 'Unlocks tomorrow' : `${daysUntilUnlock}d until unlock`}
                 </div>
               </div>
             </div>
@@ -330,13 +335,14 @@ export function LiveTdeeChart({
                   />
                   <YAxis
                     domain={yDomain}
-                    width={42}
+                    width={44}
                     tickFormatter={(v: number) => Math.round(v).toLocaleString()}
                     tick={{ fill: '#71717A', fontSize: 10 }}
                     axisLine={false}
                     tickLine={false}
                   />
                   <Tooltip
+                    wrapperStyle={{ zIndex: 30, pointerEvents: 'none' }}
                     content={(props) => (
                       <TdeeTooltip
                         active={props.active}
@@ -379,8 +385,8 @@ export function LiveTdeeChart({
             </div>
           )}
 
-          {/* 1-Tap Recalibration Banner */}
-          {recalibration.shouldPrompt && suggestedAdj !== null && rawDelta !== null && (
+          {/* 1-Tap Recalibration Banner OR Clean Post-Apply Confirmation */}
+          {showRecalibrateCta ? (
             <div className="mt-3 rounded-xl bg-sky-500/10 border border-sky-500/30 p-3.5">
               <div className="flex items-start justify-between gap-2">
                 <div className="text-xs leading-snug text-sky-100">
@@ -403,33 +409,33 @@ export function LiveTdeeChart({
               <button
                 type="button"
                 onClick={handleRecalibrateClick}
-                className="mt-3 w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-sky-500 hover:bg-sky-400 active:scale-[0.99] px-4 py-2.5 text-sm font-semibold text-zinc-950 transition tabular-nums"
+                className="mt-3 w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-sky-500 hover:bg-sky-400 active:scale-[0.97] transition-transform px-4 py-2.5 text-sm font-semibold text-zinc-950 tabular-nums"
               >
                 <RefreshCw className="w-4 h-4" />
                 Recalibrate Base Burn ({suggestedAdj > 0 ? '+' : ''}
                 {suggestedAdj} kcal)
               </button>
             </div>
-          )}
-
-          {hasAppliedRecalibration && (
-            <div className="mt-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 px-3 py-2 flex items-center gap-2 text-xs text-emerald-300 tabular-nums">
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-              <span>
-                Base Burn updated to {config.baseBurnKcal.toLocaleString()} kcal/d (active from
-                today forward).
-              </span>
+          ) : hasAppliedRecalibration ? (
+            <div className="mt-3 rounded-xl bg-emerald-500/10 border border-emerald-500/25 p-3 flex items-start gap-2.5 text-xs text-emerald-200 tabular-nums">
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+              <div className="leading-snug">
+                <span className="font-semibold text-emerald-100">Recalibration Applied:</span> Base
+                Burn updated to {config.baseBurnKcal.toLocaleString()} kcal/d from today forward.
+                Past days stay locked and TDEE re-evaluates as new days close.
+              </div>
             </div>
-          )}
-
-          {!recalibration.shouldPrompt && rawDelta !== null && (
-            <div className="mt-3 rounded-xl bg-teal-500/8 border border-teal-500/20 px-3 py-2 flex items-center gap-2 text-xs text-teal-300 tabular-nums">
-              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-              <span>
-                Formula aligned within {Math.abs(Math.round(rawDelta))} kcal of Live TDEE (&lt;150
-                kcal threshold)
-              </span>
-            </div>
+          ) : (
+            !recalibration.shouldPrompt &&
+            rawDelta !== null && (
+              <div className="mt-3 rounded-xl bg-teal-500/8 border border-teal-500/20 px-3 py-2 flex items-center gap-2 text-xs text-teal-300 tabular-nums">
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  Formula aligned within {Math.abs(Math.round(rawDelta))} kcal of Live TDEE
+                  (&lt;150 kcal threshold)
+                </span>
+              </div>
+            )
           )}
         </>
       )}

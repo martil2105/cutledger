@@ -8,6 +8,7 @@ export interface BottomNavProps {
   onSelectTab: (tab: AppTab) => void;
   hasAnalyticsAlert?: boolean;
   analyticsAlertTone?: 'teal' | 'amber';
+  setupBadge?: boolean;
 }
 
 interface NavItem {
@@ -28,6 +29,7 @@ export function BottomNav({
   onSelectTab,
   hasAnalyticsAlert = false,
   analyticsAlertTone = 'teal',
+  setupBadge = false,
 }: BottomNavProps) {
   return (
     <nav
@@ -41,7 +43,8 @@ export function BottomNav({
       >
         {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
           const isActive = activeTab === id;
-          const showDot = id === 'analytics' && hasAnalyticsAlert && !isActive;
+          const showAnalyticsDot = id === 'analytics' && hasAnalyticsAlert && !isActive;
+          const showSetupDot = id === 'setup' && setupBadge;
 
           return (
             <button
@@ -51,7 +54,7 @@ export function BottomNav({
               aria-selected={isActive}
               aria-label={label}
               onClick={() => onSelectTab(id)}
-              className={`relative flex flex-col items-center justify-center gap-1 min-h-[52px] rounded-xl transition-colors active:scale-[0.97] ${
+              className={`relative flex flex-col items-center justify-center gap-1 min-h-[52px] rounded-xl transition-transform transition-colors active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70 ${
                 isActive
                   ? 'text-teal-400'
                   : 'text-zinc-500 hover:text-zinc-300 active:text-zinc-200'
@@ -63,12 +66,18 @@ export function BottomNav({
                 }`}
               >
                 <Icon className="w-5 h-5" strokeWidth={isActive ? 2.2 : 1.8} />
-                {showDot && (
+                {showAnalyticsDot && (
                   <span
                     aria-hidden="true"
                     className={`absolute top-0.5 right-1.5 w-2 h-2 rounded-full ring-2 ring-[#09090B] ${
                       analyticsAlertTone === 'amber' ? 'bg-amber-400' : 'bg-teal-400'
                     }`}
+                  />
+                )}
+                {showSetupDot && (
+                  <span
+                    aria-label="Backup recommended"
+                    className="absolute top-0.5 right-1.5 w-2 h-2 rounded-full bg-amber-400 ring-2 ring-[#09090B]"
                   />
                 )}
               </span>

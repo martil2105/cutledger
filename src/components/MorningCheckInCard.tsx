@@ -8,6 +8,9 @@ export interface MorningCheckInCardProps {
   onSaveMorning: (morning: Omit<MorningLog, 'loggedAt'>) => void;
 }
 
+const MIN_WEIGHT_KG = 25;
+const MAX_WEIGHT_KG = 300;
+
 interface BiofeedbackOption {
   score: 1 | 2 | 3 | 4 | 5;
   label: string;
@@ -65,9 +68,10 @@ function sanitizeDecimalInput(raw: string): string {
 }
 
 function parseWeightKg(raw: string): number | null {
-  if (!raw.trim()) return null;
-  const num = Number.parseFloat(raw);
-  if (!Number.isFinite(num) || num < 25 || num > 300) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === '.') return null;
+  const num = Number.parseFloat(trimmed);
+  if (!Number.isFinite(num) || num < MIN_WEIGHT_KG || num > MAX_WEIGHT_KG) return null;
   return Math.round(num * 10) / 10;
 }
 
@@ -99,12 +103,23 @@ export function MorningCheckInCard({
   ]);
 
   const parsedWeight = parseWeightKg(weightInput);
+  const isWeightInvalid = parsedWeight === null;
+  const weightError =
+    weightInput.trim() === ''
+      ? `Enter your morning weight (${MIN_WEIGHT_KG}–${MAX_WEIGHT_KG} kg).`
+      : isWeightInvalid
+        ? `Weight must be between ${MIN_WEIGHT_KG} and ${MAX_WEIGHT_KG} kg.`
+        : null;
+
   const selectedBioOption =
     BIOFEEDBACK_OPTIONS.find((opt) => opt.score === biofeedback) ?? BIOFEEDBACK_OPTIONS[2];
 
   const handleStepWeight = (delta: number): void => {
     const base = parsedWeight ?? loggedMorning?.weightKg ?? defaultWeightKg;
-    const next = Math.min(250, Math.max(30, Math.round((base + delta) * 10) / 10));
+    const next = Math.min(
+      MAX_WEIGHT_KG,
+      Math.max(MIN_WEIGHT_KG, Math.round((base + delta) * 10) / 10)
+    );
     setWeightInput(next.toFixed(1));
   };
 
@@ -125,7 +140,7 @@ export function MorningCheckInCard({
       BIOFEEDBACK_OPTIONS[2];
 
     return (
-      <section className="card-surface rounded-2xl px-3.5 py-2 flex items-center justify-between gap-2 min-h-[58px]">
+      <section className="card-surface rounded-2xl px-3 min-[360px]:px-3.5 py-2 flex items-center justify-between gap-2 min-h-[56px]">
         <div className="flex items-center gap-2 min-w-0">
           <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
           <div className="flex items-center gap-1.5 min-w-0 text-sm">
@@ -136,7 +151,8 @@ export function MorningCheckInCard({
             <span
               className={`text-xs font-medium tabular-nums truncate ${loggedBioOption.textClass}`}
             >
-              Biofeedback {loggedMorning.biofeedback}/5
+              <span className="hidden min-[360px]:inline">Biofeedback</span>
+              <span className="min-[360px]:hidden">Bio</span> {loggedMorning.biofeedback}/5
             </span>
           </div>
         </div>
@@ -144,7 +160,7 @@ export function MorningCheckInCard({
         <button
           type="button"
           onClick={() => setIsEditing(true)}
-          className="min-h-[44px] px-3 rounded-xl bg-[#18181F] border border-[#282834] text-zinc-200 text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[#20202A] active:scale-[0.97] transition shrink-0"
+          className="min-h-[44px] px-3 rounded-xl bg-[#18181F] border border-[#282834] text-zinc-200 text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[#20202A] active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70 transition-transform shrink-0"
         >
           <Pencil className="w-3.5 h-3.5 text-zinc-400" />
           <span>Edit</span>
@@ -155,7 +171,7 @@ export function MorningCheckInCard({
 
   // Expanded Morning Check-In form
   return (
-    <section className="card-surface rounded-2xl p-4">
+    <section className="card-surface rounded-2xl p-3.5 min-[360px]:p-4">
       <form onSubmit={handleSubmit} className="space-y-4">
         {/* Card Header */}
         <div className="flex items-center justify-between gap-2">
@@ -181,7 +197,7 @@ export function MorningCheckInCard({
                 setBiofeedback(loggedMorning.biofeedback);
                 setIsEditing(false);
               }}
-              className="min-h-[44px] px-3 rounded-xl text-xs font-medium text-zinc-400 hover:text-zinc-200 transition"
+              className="min-h-[44px] px-3 rounded-xl text-xs font-medium text-zinc-400 hover:text-zinc-200 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70 transition-transform"
             >
               Cancel
             </button>
@@ -200,23 +216,31 @@ export function MorningCheckInCard({
             <span className="text-[11px] text-zinc-500 tabular-nums">±0.1 kg step</span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 min-[360px]:gap-2">
             <button
               type="button"
               onClick={() => handleStepWeight(-0.1)}
               aria-label="Decrease weight by 0.1 kg"
-              className="min-h-[48px] min-w-[60px] px-2.5 rounded-xl bg-[#18181F] border border-[#282834] text-zinc-200 hover:bg-[#20202A] active:scale-[0.97] transition inline-flex items-center justify-center gap-0.5 text-xs font-semibold tabular-nums shrink-0"
+              className="min-h-[48px] min-w-[54px] min-[360px]:min-w-[60px] px-2 min-[360px]:px-2.5 rounded-xl bg-[#18181F] border border-[#282834] text-zinc-200 hover:bg-[#20202A] active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70 transition-transform inline-flex items-center justify-center gap-0.5 text-xs font-semibold tabular-nums shrink-0"
             >
               <Minus className="w-3.5 h-3.5 text-zinc-400" />
               <span>0.1</span>
             </button>
 
-            <div className="flex-1 min-w-0 h-[48px] rounded-xl bg-[#0D0D11] border border-[#272732] focus-within:border-teal-500/60 px-3 flex items-center justify-center gap-1.5 transition">
+            <div
+              className={`flex-1 min-w-0 h-[48px] rounded-xl bg-[#0D0D11] border px-2.5 min-[360px]:px-3 flex items-center justify-center gap-1.5 transition ${
+                isWeightInvalid
+                  ? 'border-rose-500/70 focus-within:border-rose-400'
+                  : 'border-[#272732] focus-within:border-teal-500/60'
+              }`}
+            >
               <input
                 id="morning-weight-input"
                 type="text"
                 inputMode="decimal"
                 autoComplete="off"
+                aria-invalid={isWeightInvalid}
+                aria-describedby={weightError ? 'morning-weight-error' : undefined}
                 value={weightInput}
                 onChange={(e) => setWeightInput(sanitizeDecimalInput(e.target.value))}
                 placeholder={defaultWeightKg.toFixed(1)}
@@ -229,12 +253,22 @@ export function MorningCheckInCard({
               type="button"
               onClick={() => handleStepWeight(0.1)}
               aria-label="Increase weight by 0.1 kg"
-              className="min-h-[48px] min-w-[60px] px-2.5 rounded-xl bg-[#18181F] border border-[#282834] text-zinc-200 hover:bg-[#20202A] active:scale-[0.97] transition inline-flex items-center justify-center gap-0.5 text-xs font-semibold tabular-nums shrink-0"
+              className="min-h-[48px] min-w-[54px] min-[360px]:min-w-[60px] px-2 min-[360px]:px-2.5 rounded-xl bg-[#18181F] border border-[#282834] text-zinc-200 hover:bg-[#20202A] active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70 transition-transform inline-flex items-center justify-center gap-0.5 text-xs font-semibold tabular-nums shrink-0"
             >
               <Plus className="w-3.5 h-3.5 text-zinc-400" />
               <span>0.1</span>
             </button>
           </div>
+
+          {weightError && (
+            <p
+              id="morning-weight-error"
+              role="alert"
+              className="text-[11px] font-medium text-rose-400 tabular-nums"
+            >
+              {weightError}
+            </p>
+          )}
         </div>
 
         {/* Waking Biofeedback (1–5) */}
@@ -248,7 +282,11 @@ export function MorningCheckInCard({
             </span>
           </div>
 
-          <div className="grid grid-cols-5 gap-1.5" role="radiogroup" aria-label="Waking Biofeedback">
+          <div
+            className="grid grid-cols-5 gap-1 min-[360px]:gap-1.5"
+            role="radiogroup"
+            aria-label="Waking Biofeedback"
+          >
             {BIOFEEDBACK_OPTIONS.map((opt) => {
               const isSelected = biofeedback === opt.score;
               return (
@@ -258,7 +296,7 @@ export function MorningCheckInCard({
                   role="radio"
                   aria-checked={isSelected}
                   onClick={() => setBiofeedback(opt.score)}
-                  className={`min-h-[52px] px-1 py-1.5 rounded-xl border flex flex-col items-center justify-center gap-0.5 transition active:scale-[0.97] ${
+                  className={`min-h-[52px] min-w-0 px-0.5 min-[360px]:px-1 py-1.5 rounded-xl border flex flex-col items-center justify-center gap-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70 active:scale-[0.97] transition-transform ${
                     isSelected
                       ? opt.activeClass
                       : 'bg-[#16161C] border-[#252530] text-zinc-400 hover:bg-[#1C1C24] hover:text-zinc-200'
@@ -267,7 +305,7 @@ export function MorningCheckInCard({
                   <span className="text-[15px] font-semibold leading-none tabular-nums">
                     {opt.score}
                   </span>
-                  <span className="text-[9.5px] leading-tight tracking-tight truncate max-w-full">
+                  <span className="text-[8.5px] min-[360px]:text-[9.5px] leading-tight tracking-tight truncate max-w-full">
                     {opt.label}
                   </span>
                 </button>
@@ -279,10 +317,10 @@ export function MorningCheckInCard({
         {/* Primary CTA */}
         <button
           type="submit"
-          disabled={parsedWeight === null}
-          className={`w-full min-h-[48px] px-4 rounded-xl text-sm font-semibold transition ${
-            parsedWeight !== null
-              ? 'bg-teal-500 hover:bg-teal-400 active:scale-[0.99] text-zinc-950'
+          disabled={isWeightInvalid}
+          className={`w-full min-h-[48px] px-4 rounded-xl text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70 transition-transform ${
+            !isWeightInvalid
+              ? 'bg-teal-500 hover:bg-teal-400 active:scale-[0.97] text-zinc-950'
               : 'bg-zinc-800/80 border border-zinc-700/50 text-zinc-500 cursor-not-allowed'
           }`}
         >

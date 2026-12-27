@@ -1,9 +1,12 @@
 import {
   CalendarDays,
+  CalendarPlus,
   ChevronRight,
   Flame,
   Sparkles,
+  X,
 } from 'lucide-react';
+import { useState } from 'react';
 import type {
   ComputedDayMetrics,
   CutPhase,
@@ -12,7 +15,7 @@ import type {
   StepTier,
   UserConfig,
 } from '../types';
-import { formatShortDate } from '../utils/dates';
+import { addDays, formatShortDate } from '../utils/dates';
 
 export interface HistoryTabProps {
   config: UserConfig;
@@ -152,6 +155,10 @@ export function HistoryTab({
   onSelectDay,
   onLoadDemo,
 }: HistoryTabProps) {
+  const yesterdayIso = addDays(summary.todayDate, -1);
+  const [showBackfill, setShowBackfill] = useState(false);
+  const [backfillDate, setBackfillDate] = useState<string>(yesterdayIso);
+
   const loggedDays = summary.days
     .filter((day) => Boolean(entries[day.date]))
     .slice()
@@ -171,45 +178,125 @@ export function HistoryTab({
 
   const proteinHits = closedDays.filter((d) => d.hitProtein === true).length;
 
+  const backfillAlreadyLogged = Boolean(entries[backfillDate]);
+  const backfillValid =
+    /^\d{4}-\d{2}-\d{2}$/.test(backfillDate) && backfillDate <= yesterdayIso;
+
+  const handleOpenBackfill = () => {
+    if (!backfillValid) return;
+    setShowBackfill(false);
+    onSelectDay(backfillDate);
+  };
+
   return (
-    <div className="w-full pt-1 pb-4 space-y-4">
-      <header className="flex items-end justify-between gap-3">
+    <div className="w-full pb-4 space-y-4">
+      {/* Frosted-glass sticky top header */}
+      <header className="sticky top-0 z-20 -mx-4 px-4 py-2.5 backdrop-blur-md bg-[#09090B]/80 border-b border-[#23232B]/60 flex items-center justify-between gap-2">
         <div className="min-w-0">
-          <h1 className="text-xl font-semibold tracking-tight text-zinc-100">
+          <h1 className="text-xl font-semibold tracking-tight text-zinc-100 leading-tight">
             History
           </h1>
-          <p className="text-xs text-zinc-400 mt-0.5">
-            Tap any logged day to inspect or edit AM &amp; PM
+          <p className="text-xs text-zinc-400 mt-0.5 truncate">
+            Tap any day to edit AM &amp; PM
           </p>
         </div>
-        {loggedDays.length > 0 && (
-          <span className="shrink-0 text-[11px] font-medium tabular-nums text-zinc-400 bg-[#121216] border border-[#23232B] rounded-full px-2.5 py-1">
-            {loggedDays.length} {loggedDays.length === 1 ? 'entry' : 'entries'}
-          </span>
-        )}
+        <button
+          type="button"
+          onClick={() => {
+            setBackfillDate(yesterdayIso);
+            setShowBackfill((prev) => !prev);
+          }}
+          className={`shrink-0 inline-flex items-center gap-1.5 min-h-[44px] px-2.5 min-[360px]:px-3 rounded-xl border text-xs font-semibold transition-transform transition-colors active:scale-[0.97] whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70 ${
+            showBackfill
+              ? 'bg-teal-500/15 border-teal-500/40 text-teal-300'
+              : 'bg-[#121216] border-[#262630] text-zinc-200 hover:border-zinc-700'
+          }`}
+        >
+          {showBackfill ? (
+            <>
+              <X className="w-3.5 h-3.5" />
+              Close
+            </>
+          ) : (
+            <>
+              <CalendarPlus className="w-3.5 h-3.5 text-teal-400" />
+              Log Past Day
+            </>
+          )}
+        </button>
       </header>
+
+      {/* Inline Past-Day Backfill Picker */}
+      {showBackfill && (
+        <section
+          aria-label="Log a past day"
+          className="card-surface rounded-2xl p-3.5 space-y-2.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <label
+              htmlFor="history-backfill-date"
+              className="text-xs font-semibold text-zinc-200"
+            >
+              Select Past Date (up to {formatShortDate(yesterdayIso)})
+            </label>
+          </div>
+          <div className="grid grid-cols-[1fr_auto] gap-2 items-center">
+            <input
+              id="history-backfill-date"
+              type="date"
+              max={yesterdayIso}
+              value={backfillDate}
+              onChange={(e) => setBackfillDate(e.target.value)}
+              className="h-11 w-full min-w-0 appearance-none rounded-xl bg-[#0D0D11] border border-[#282833] px-2.5 min-[360px]:px-3 text-base font-semibold text-zinc-100 tabular-nums focus:outline-none focus:border-teal-400/70 focus:ring-2 focus:ring-teal-500/20"
+            />
+            <button
+              type="button"
+              disabled={!backfillValid}
+              onClick={handleOpenBackfill}
+              className="min-h-[44px] px-3.5 min-[360px]:px-4 rounded-xl bg-teal-400 text-zinc-950 text-xs font-semibold disabled:opacity-40 disabled:cursor-not-allowed hover:bg-teal-300 active:scale-[0.97] transition-transform transition-colors whitespace-nowrap"
+            >
+              {backfillAlreadyLogged ? 'Edit Day' : 'Log Day'}
+            </button>
+          </div>
+          <p className="text-[11px] text-zinc-400">
+            {!backfillValid
+              ? 'Choose a date before today.'
+              : backfillAlreadyLogged
+                ? `${formatShortDate(backfillDate)} already has a log — opens in editor.`
+                : `Creates a new ledger entry for ${formatShortDate(backfillDate)}.`}
+          </p>
+        </section>
+      )}
 
       {/* Top summary bar */}
       <section
         aria-label="History summary metrics"
-        className="card-surface rounded-2xl p-3.5 grid grid-cols-3 divide-x divide-[#23232B]"
+        className="card-surface rounded-2xl p-3 min-[360px]:p-3.5 grid grid-cols-3 divide-x divide-[#23232B]"
       >
-        <div className="pr-2.5 min-w-0">
-          <div className="text-[11px] font-medium text-zinc-500">Closed Days</div>
-          <div className="mt-1 text-lg font-semibold tracking-tight text-zinc-100 tabular-nums">
+        <div className="pr-2 min-[360px]:pr-2.5 min-w-0">
+          <div className="text-[10px] min-[360px]:text-[11px] font-medium text-zinc-500 truncate">
+            Closed Days
+          </div>
+          <div className="mt-1 text-base min-[360px]:text-lg font-semibold tracking-tight text-zinc-100 tabular-nums">
             {summary.closedDaysCount}
           </div>
-          <div className="text-[11px] text-zinc-500 tabular-nums truncate">
-            {loggedDays.length > summary.closedDaysCount
-              ? `+${loggedDays.length - summary.closedDaysCount} open`
-              : 'All closed'}
+          <div className="text-[10px] min-[360px]:text-[11px] text-zinc-500 tabular-nums truncate">
+            {loggedDays.length === 0
+              ? 'No entries'
+              : loggedDays.length > summary.closedDaysCount
+                ? `+${loggedDays.length - summary.closedDaysCount} open`
+                : 'All closed'}
           </div>
         </div>
 
-        <div className="px-2.5 min-w-0">
-          <div className="text-[11px] font-medium text-zinc-500">Avg Deficit</div>
+        <div className="px-2 min-[360px]:px-2.5 min-w-0">
+          <div className="text-[10px] min-[360px]:text-[11px] font-medium text-zinc-500 truncate">
+            {avgDeficitKcal !== null && avgDeficitKcal < 0
+              ? 'Avg Surplus'
+              : 'Avg Deficit'}
+          </div>
           <div
-            className={`mt-1 text-lg font-semibold tracking-tight tabular-nums ${
+            className={`mt-1 text-base min-[360px]:text-lg font-semibold tracking-tight tabular-nums ${
               avgDeficitKcal === null
                 ? 'text-zinc-500'
                 : avgDeficitKcal > 0
@@ -227,19 +314,21 @@ export function HistoryTab({
                   ? `+${Math.abs(avgDeficitKcal).toLocaleString()}`
                   : '0'}
           </div>
-          <div className="text-[11px] text-zinc-500 tabular-nums">kcal / day</div>
+          <div className="text-[10px] min-[360px]:text-[11px] text-zinc-500 tabular-nums truncate">
+            kcal / day
+          </div>
         </div>
 
-        <div className="pl-2.5 min-w-0">
-          <div className="text-[11px] font-medium text-zinc-500 truncate">
+        <div className="pl-2 min-[360px]:pl-2.5 min-w-0">
+          <div className="text-[10px] min-[360px]:text-[11px] font-medium text-zinc-500 truncate">
             Protein {config.proteinTargetGrams}g+
           </div>
-          <div className="mt-1 text-lg font-semibold tracking-tight text-emerald-400 tabular-nums">
+          <div className="mt-1 text-base min-[360px]:text-lg font-semibold tracking-tight text-emerald-400 tabular-nums">
             {summary.proteinHitRatePct !== null
               ? `${Math.round(summary.proteinHitRatePct)}%`
               : '—'}
           </div>
-          <div className="text-[11px] text-zinc-500 tabular-nums">
+          <div className="text-[10px] min-[360px]:text-[11px] text-zinc-500 tabular-nums truncate">
             {closedDays.length > 0
               ? `${proteinHits}/${closedDays.length} days`
               : 'No closed days'}
@@ -265,7 +354,7 @@ export function HistoryTab({
           <button
             type="button"
             onClick={onLoadDemo}
-            className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-xl bg-teal-500/15 border border-teal-500/30 text-teal-300 text-sm font-medium hover:bg-teal-500/20 active:scale-[0.98] transition"
+            className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-xl bg-teal-500/15 border border-teal-500/30 text-teal-300 text-sm font-medium hover:bg-teal-500/20 active:scale-[0.97] transition-transform transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70"
           >
             <Sparkles className="w-4 h-4" />
             Load 21-Day Demo Cut
@@ -284,13 +373,13 @@ export function HistoryTab({
                 key={day.date}
                 type="button"
                 onClick={() => onSelectDay(day.date)}
-                className="w-full text-left card-surface rounded-2xl p-3.5 min-h-[44px] space-y-3 hover:border-zinc-700 active:scale-[0.99] transition"
+                className="w-full text-left card-surface rounded-2xl p-3 min-[360px]:p-3.5 min-h-[44px] space-y-3 hover:border-zinc-700 active:scale-[0.97] transition-transform transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70"
               >
                 {/* Top Row: Date + Cut Day + Pills */}
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center justify-between gap-1.5 min-[360px]:gap-2">
                   <div className="flex items-center gap-1.5 min-w-0">
                     <span className="text-sm font-semibold text-zinc-100 tabular-nums shrink-0">
-                      Day {day.cutDay}
+                      {day.cutDay > 0 ? `Day ${day.cutDay}` : 'Pre-cut'}
                     </span>
                     <span className="text-zinc-600" aria-hidden="true">
                       ·
@@ -300,14 +389,14 @@ export function HistoryTab({
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex items-center gap-1 min-[360px]:gap-1.5 shrink-0">
                     <span
-                      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border ${phaseStyle.className}`}
+                      className={`inline-flex items-center px-1.5 min-[360px]:px-2 py-0.5 rounded-full text-[10px] font-semibold border ${phaseStyle.className}`}
                     >
                       {phaseStyle.label}
                     </span>
                     <span
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                      className={`inline-flex items-center gap-1 px-1.5 min-[360px]:px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
                         isOpen
                           ? 'bg-sky-500/12 text-sky-300 border-sky-500/25'
                           : 'bg-zinc-800/80 text-zinc-300 border-zinc-700/70'
@@ -326,12 +415,12 @@ export function HistoryTab({
                 </div>
 
                 {/* Middle Row: Weight / Dinner / Final Deficit */}
-                <div className="grid grid-cols-3 gap-2 pt-0.5">
+                <div className="grid grid-cols-3 gap-1.5 min-[360px]:gap-2 pt-0.5">
                   <div className="min-w-0">
                     <div className="text-[10px] uppercase tracking-wider text-zinc-500">
                       Weight
                     </div>
-                    <div className="mt-0.5 text-sm font-semibold text-zinc-100 tabular-nums">
+                    <div className="mt-0.5 text-[13px] min-[360px]:text-sm font-semibold text-zinc-100 tabular-nums">
                       {day.morningWeightKg !== null
                         ? `${day.morningWeightKg.toFixed(1)} kg`
                         : '—'}
@@ -343,10 +432,10 @@ export function HistoryTab({
                       Dinner
                     </div>
                     <div
-                      className={`mt-0.5 text-sm font-semibold tabular-nums truncate ${
+                      className={`mt-0.5 font-semibold tabular-nums truncate ${
                         day.intakeKcal !== null
-                          ? 'text-zinc-100'
-                          : 'text-sky-400/90 text-xs font-medium leading-5'
+                          ? 'text-[13px] min-[360px]:text-sm text-zinc-100'
+                          : 'text-sky-400/90 text-[11px] min-[360px]:text-xs font-medium leading-5'
                       }`}
                     >
                       {day.intakeKcal !== null
@@ -360,7 +449,7 @@ export function HistoryTab({
                       Balance
                     </div>
                     <div
-                      className={`mt-0.5 text-sm font-semibold tabular-nums ${deficitInfo.className}`}
+                      className={`mt-0.5 text-[13px] min-[360px]:text-sm font-semibold tabular-nums ${deficitInfo.className}`}
                     >
                       {deficitInfo.text}
                     </div>

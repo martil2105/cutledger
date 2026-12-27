@@ -24,7 +24,24 @@ function parseIsoParts(isoDate: string): [number, number, number] | null {
   const month = Number(match[2]);
   const day = Number(match[3]);
   if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+
+  // Verify real calendar date via UTC roundtrip (rejects e.g. 2026-02-31, 2026-04-31)
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  if (
+    dt.getUTCFullYear() !== year ||
+    dt.getUTCMonth() + 1 !== month ||
+    dt.getUTCDate() !== day
+  ) {
+    return null;
+  }
   return [year, month, day];
+}
+
+/**
+ * Returns true if isoDate is a valid real calendar date formatted strictly as YYYY-MM-DD.
+ */
+export function isValidIsoDate(isoDate: string): boolean {
+  return parseIsoParts(isoDate) !== null;
 }
 
 function formatUtcIso(date: Date): string {
@@ -37,12 +54,27 @@ function formatUtcIso(date: Date): string {
 /**
  * Returns the local calendar date as YYYY-MM-DD (never UTC-shifted).
  */
-export function getTodayIso(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
+export function getLocalDateKey(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+/**
+ * Returns today's local calendar date as YYYY-MM-DD (never UTC-shifted).
+ */
+export function getTodayIso(): string {
+  return getLocalDateKey();
+}
+
+/**
+ * Returns true during local late-night hours 00:00–03:59 so late OMAD dinners
+ * can default to closing yesterday instead of accidentally logging to the new day.
+ */
+export function isLateNightWindow(date: Date = new Date()): boolean {
+  const hour = date.getHours();
+  return hour >= 0 && hour < 4;
 }
 
 /**

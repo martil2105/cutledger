@@ -23,7 +23,7 @@ interface DemoDayBlueprint {
 }
 
 const DEMO_BLUEPRINT: readonly DemoDayBlueprint[] = [
-  // Days 1-14: Sprint (deficits 1100-1450 kcal, rapid water drop -> Days 8-11 stall -> Day 12 whoosh)
+  // Days 1-14: Sprint (deficits 1100-1450 kcal, rapid early water drop -> Days 8-11 stall -> Day 12 whoosh)
   {
     dayOffset: 0,
     weightKg: 72.0,
@@ -32,85 +32,85 @@ const DEMO_BLUEPRINT: readonly DemoDayBlueprint[] = [
     phase: 'sprint',
     preMealHunger: 2,
     lateCravings: false,
-    intakeKcal: 1150,
+    intakeKcal: 1280, // deficit ~1169
     activities: { lifted: true, climbed: 'off', padel: 'off' },
     stepTier: 'normal',
     hitProtein: true,
   },
   {
     dayOffset: 1,
-    weightKg: 70.9,
-    biofeedback: 4,
-    closed: true,
-    phase: 'sprint',
-    preMealHunger: 2,
-    lateCravings: false,
-    intakeKcal: 1520,
-    activities: { lifted: false, climbed: 'off', padel: '1.5h' },
-    stepTier: 'normal',
-    hitProtein: true,
-  },
-  {
-    dayOffset: 2,
     weightKg: 70.3,
     biofeedback: 4,
     closed: true,
     phase: 'sprint',
     preMealHunger: 2,
     lateCravings: false,
-    intakeKcal: 1350,
+    intakeKcal: 1680, // deficit ~1192
+    activities: { lifted: false, climbed: 'off', padel: '1.5h' },
+    stepTier: 'normal',
+    hitProtein: true,
+  },
+  {
+    dayOffset: 2,
+    weightKg: 69.7,
+    biofeedback: 4,
+    closed: true,
+    phase: 'sprint',
+    preMealHunger: 3, // Next-day bump after Day 2 Padel 1.5h
+    lateCravings: false,
+    intakeKcal: 1460, // deficit ~1165
     activities: { lifted: false, climbed: 'light', padel: 'off' },
     stepTier: 'active',
     hitProtein: true,
   },
   {
     dayOffset: 3,
-    weightKg: 70.0,
+    weightKg: 69.4,
     biofeedback: 4,
     closed: true,
     phase: 'sprint',
-    preMealHunger: 3,
+    preMealHunger: 2,
     lateCravings: false,
-    intakeKcal: 900,
+    intakeKcal: 920, // deficit ~1135
     activities: { lifted: false, climbed: 'off', padel: 'off' },
     stepTier: 'desk',
     hitProtein: true,
   },
   {
     dayOffset: 4,
-    weightKg: 69.8,
+    weightKg: 69.2,
     biofeedback: 3,
     closed: true,
     phase: 'sprint',
     preMealHunger: 3,
     lateCravings: false,
-    intakeKcal: 1880,
+    intakeKcal: 2100, // deficit ~1205
     activities: { lifted: true, climbed: 'off', padel: '2h' },
     stepTier: 'normal',
     hitProtein: false,
   },
   {
     dayOffset: 5,
-    weightKg: 69.7,
+    weightKg: 69.1,
     biofeedback: 4,
     closed: true,
     phase: 'sprint',
     preMealHunger: 3,
     lateCravings: false,
-    intakeKcal: 1300,
+    intakeKcal: 1420, // deficit ~1195
     activities: { lifted: false, climbed: 'hard', padel: 'off' },
     stepTier: 'normal',
     hitProtein: true,
   },
   {
     dayOffset: 6,
-    weightKg: 69.7,
+    weightKg: 69.1,
     biofeedback: 3,
     closed: true,
     phase: 'sprint',
     preMealHunger: 3,
     lateCravings: false,
-    intakeKcal: 2280,
+    intakeKcal: 2280, // deficit ~1444
     activities: { lifted: false, climbed: 'off', padel: '3h' },
     stepTier: 'huge',
     hitProtein: true,
@@ -118,11 +118,11 @@ const DEMO_BLUEPRINT: readonly DemoDayBlueprint[] = [
   // Days 8-11: 4-day water-retention stall (~69.7-69.9 kg while predicted keeps dropping)
   {
     dayOffset: 7,
-    weightKg: 69.8,
+    weightKg: 69.7,
     biofeedback: 3,
     closed: true,
     phase: 'sprint',
-    preMealHunger: 3,
+    preMealHunger: 4, // Next-day bump after Day 7 Padel 3h
     lateCravings: false,
     intakeKcal: 1080,
     activities: { lifted: true, climbed: 'off', padel: 'off' },
@@ -131,7 +131,7 @@ const DEMO_BLUEPRINT: readonly DemoDayBlueprint[] = [
   },
   {
     dayOffset: 8,
-    weightKg: 69.9,
+    weightKg: 69.8,
     biofeedback: 3,
     closed: true,
     phase: 'sprint',
@@ -144,7 +144,7 @@ const DEMO_BLUEPRINT: readonly DemoDayBlueprint[] = [
   },
   {
     dayOffset: 9,
-    weightKg: 69.8,
+    weightKg: 69.7,
     biofeedback: 3,
     closed: true,
     phase: 'sprint',
@@ -157,7 +157,7 @@ const DEMO_BLUEPRINT: readonly DemoDayBlueprint[] = [
   },
   {
     dayOffset: 10,
-    weightKg: 69.9,
+    weightKg: 69.8,
     biofeedback: 2,
     closed: true,
     phase: 'sprint',
@@ -168,10 +168,10 @@ const DEMO_BLUEPRINT: readonly DemoDayBlueprint[] = [
     stepTier: 'desk',
     hitProtein: false,
   },
-  // Day 12: Overnight whoosh drop (-1.1 kg)
+  // Day 12: Overnight whoosh drop (-1.3 kg)
   {
     dayOffset: 11,
-    weightKg: 68.8,
+    weightKg: 68.5,
     biofeedback: 2,
     closed: true,
     phase: 'sprint',
@@ -185,7 +185,7 @@ const DEMO_BLUEPRINT: readonly DemoDayBlueprint[] = [
   // Days 13-14: Diet Fatigue Radar triggers refeedAdvisory right before Day 15
   {
     dayOffset: 12,
-    weightKg: 68.7,
+    weightKg: 68.4,
     biofeedback: 2,
     closed: true,
     phase: 'sprint',
@@ -198,7 +198,7 @@ const DEMO_BLUEPRINT: readonly DemoDayBlueprint[] = [
   },
   {
     dayOffset: 13,
-    weightKg: 68.6,
+    weightKg: 68.3,
     biofeedback: 2,
     closed: true,
     phase: 'sprint',
@@ -209,10 +209,10 @@ const DEMO_BLUEPRINT: readonly DemoDayBlueprint[] = [
     stepTier: 'normal',
     hitProtein: true,
   },
-  // Days 15-17: 3-day Refeed (maintenance ~2500-2650 kcal, +0.8 kg glycogen bump, hunger/bio rebound)
+  // Days 15-17: 3-day Refeed (maintenance ~2500-2650 kcal, +0.9 kg glycogen bump, hunger/bio rebound)
   {
     dayOffset: 14,
-    weightKg: 69.4,
+    weightKg: 69.0,
     biofeedback: 4,
     closed: true,
     phase: 'refeed',
@@ -225,7 +225,7 @@ const DEMO_BLUEPRINT: readonly DemoDayBlueprint[] = [
   },
   {
     dayOffset: 15,
-    weightKg: 69.6,
+    weightKg: 69.2,
     biofeedback: 5,
     closed: true,
     phase: 'refeed',
@@ -238,7 +238,7 @@ const DEMO_BLUEPRINT: readonly DemoDayBlueprint[] = [
   },
   {
     dayOffset: 16,
-    weightKg: 69.5,
+    weightKg: 69.1,
     biofeedback: 5,
     closed: true,
     phase: 'refeed',
@@ -249,10 +249,10 @@ const DEMO_BLUEPRINT: readonly DemoDayBlueprint[] = [
     stepTier: 'active',
     hitProtein: true,
   },
-  // Days 18-20: Moderate Cut (~550-650 kcal deficit, Live TDEE unlocked with ~-200 kcal divergence)
+  // Days 18-20: Moderate Cut (~550-650 kcal deficit, Live TDEE unlocked with ~-185 kcal divergence)
   {
     dayOffset: 17,
-    weightKg: 69.4,
+    weightKg: 68.9,
     biofeedback: 4,
     closed: true,
     phase: 'moderate',
@@ -265,7 +265,7 @@ const DEMO_BLUEPRINT: readonly DemoDayBlueprint[] = [
   },
   {
     dayOffset: 18,
-    weightKg: 69.3,
+    weightKg: 68.8,
     biofeedback: 4,
     closed: true,
     phase: 'moderate',
@@ -278,7 +278,7 @@ const DEMO_BLUEPRINT: readonly DemoDayBlueprint[] = [
   },
   {
     dayOffset: 19,
-    weightKg: 69.2,
+    weightKg: 68.7,
     biofeedback: 4,
     closed: true,
     phase: 'moderate',
@@ -292,7 +292,7 @@ const DEMO_BLUEPRINT: readonly DemoDayBlueprint[] = [
   // Day 21 (Today): Open morning check-in, evening undefined for immediate OMAD close-out test
   {
     dayOffset: 20,
-    weightKg: 69.1,
+    weightKg: 68.6,
     biofeedback: 4,
     closed: false,
   },

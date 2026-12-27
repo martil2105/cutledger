@@ -12,12 +12,12 @@ import type {
   UserConfig,
 } from '../types';
 import { createDefaultConfig } from '../engine/defaults';
-import { getTodayIso } from '../utils/dates';
+import { getTodayIso, isValidIsoDate } from '../utils/dates';
 
 const STORAGE_KEY = 'cutledger_app_data_v1';
 const APP_DATA_VERSION = 1;
+const BACKUP_OVERDUE_MS = 7 * 86_400_000;
 
-const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const VALID_PHASES: ReadonlySet<CutPhase> = new Set(['sprint', 'refeed', 'moderate']);
 const VALID_PHASE_MODES: ReadonlySet<ActivePhaseMode> = new Set([
   'auto',
@@ -33,8 +33,41 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function finiteNumber(value: unknown, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+function getSafeStorage(): Storage | null {
+  try {
+    if (typeof window === 'undefined') {
+      return null;
+    }
+    return window.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function requireNumberInRange(
+  value: unknown,
+  field: string,
+  min: number,
+  max: number,
+  integerOnly = false,
+): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new Error(`Invalid ${field}: expected finite number`);
+  }
+  if (integerOnly && !Number.isInteger(value)) {
+    throw new Error(`Invalid ${field}: expected whole number`);
+  }
+  if (value < min || value > max) {
+    throw new Error(`Invalid ${field}: must be between ${min} and ${max}`);
+  }
+  return value;
+}
+
+function requireBoolean(value: unknown, field: string): boolean {
+  if (typeof value !== 'boolean') {
+    throw new Error(`Invalid ${field}: expected boolean`);
+  }
+  return value;
 }
 
 function parseRating(value: unknown, field: string): 1 | 2 | 3 | 4 | 5 {
@@ -49,178 +82,242 @@ function parseRating(value: unknown, field: string): 1 | 2 | 3 | 4 | 5 {
   throw new Error(`Invalid ${field}: expected integer 1–5`);
 }
 
-function sanitizeConfig(raw: unknown): UserConfig {
+function validateConfig(raw: unknown): UserConfig {
   if (!isRecord(raw)) {
     throw new Error('Missing or invalid config object');
   }
-  const fallback = createDefaultConfig();
-  const startDate =
-    typeof raw.startDate === 'string' && ISO_DATE_RE.test(raw.startDate)
-      ? raw.startDate
-      : fallback.startDate;
 
-  const rawPhases = isRecord(raw.phases) ? raw.phases : {};
-  const rawActivities = isRecord(raw.activities) ? raw.activities : {};
-  const rawStepTiers = isRecord(raw.stepTiers) ? raw.stepTiers : {};
+  if (typeof raw.startDate !== 'string' || !isValidIsoDate(raw.startDate)) {
+    throw new Error('Invalid config.startDate: expected valid YYYY-MM-DD calendar date');
+  }
 
-  const activePhaseMode =
-    typeof raw.activePhaseMode === 'string' &&
-    VALID_PHASE_MODES.has(raw.activePhaseMode as ActivePhaseMode)
-      ? (raw.activePhaseMode as ActivePhaseMode)
-      : fallback.activePhaseMode;
+  if (
+    typeof raw.activePhaseMode !== 'string' ||
+    !VALID_PHASE_MODES.has(raw.activePhaseMode as ActivePhaseMode)
+  ) {
+    throw new Error('Invalid config.activePhaseMode');
+  }
+
+  if (!isRecord(raw.phases)) {
+    throw new Error('Missing or invalid config.phases object');
+  }
+  if (!isRecord(raw.activities)) {
+    throw new Error('Missing or invalid config.activities object');
+  }
+  if (!isRecord(raw.stepTiers)) {
+    throw new Error('Missing or invalid config.stepTiers object');
+  }
 
   return {
-    startDate,
-    startWeightKg: finiteNumber(raw.startWeightKg, fallback.startWeightKg),
-    startBodyFatPct: finiteNumber(raw.startBodyFatPct, fallback.startBodyFatPct),
-    targetBodyFatPct: finiteNumber(raw.targetBodyFatPct, fallback.targetBodyFatPct),
-    startingCalorieDebtKcal: finiteNumber(
-      raw.startingCalorieDebtKcal,
-      fallback.startingCalorieDebtKcal,
+    startDate: raw.startDate,
+    startWeightKg: requireNumberInRange(raw.startWeightKg, 'config.startWeightKg', 25, 300),
+    startBodyFatPct: requireNumberInRange(raw.startBodyFatPct, 'config.startBodyFatPct', 3, 65),
+    targetBodyFatPct: requireNumberInRange(
+      raw.targetBodyFatPct,
+      'config.targetBodyFatPct',
+      3,
+      60,
     ),
-    waterDropCapKg: finiteNumber(raw.waterDropCapKg, fallback.waterDropCapKg),
-    baseBurnKcal: finiteNumber(raw.baseBurnKcal, fallback.baseBurnKcal),
-    activePhaseMode,
+    startingCalorieDebtKcal: requireNumberInRange(
+      raw.startingCalorieDebtKcal,
+      'config.startingCalorieDebtKcal',
+      0,
+      500000,
+    ),
+    waterDropCapKg: requireNumberInRange(raw.waterDropCapKg, 'config.waterDropCapKg', 0, 10),
+    baseBurnKcal: requireNumberInRange(raw.baseBurnKcal, 'config.baseBurnKcal', 800, 6000),
+    activePhaseMode: raw.activePhaseMode as ActivePhaseMode,
     phases: {
-      sprintDays: finiteNumber(rawPhases.sprintDays, fallback.phases.sprintDays),
-      sprintDeficitKcal: finiteNumber(
-        rawPhases.sprintDeficitKcal,
-        fallback.phases.sprintDeficitKcal,
+      sprintDays: requireNumberInRange(
+        raw.phases.sprintDays,
+        'config.phases.sprintDays',
+        0,
+        365,
+        true,
       ),
-      refeedDays: finiteNumber(rawPhases.refeedDays, fallback.phases.refeedDays),
-      refeedDeficitKcal: finiteNumber(
-        rawPhases.refeedDeficitKcal,
-        fallback.phases.refeedDeficitKcal,
+      sprintDeficitKcal: requireNumberInRange(
+        raw.phases.sprintDeficitKcal,
+        'config.phases.sprintDeficitKcal',
+        0,
+        4000,
       ),
-      moderateDeficitKcal: finiteNumber(
-        rawPhases.moderateDeficitKcal,
-        fallback.phases.moderateDeficitKcal,
+      refeedDays: requireNumberInRange(
+        raw.phases.refeedDays,
+        'config.phases.refeedDays',
+        0,
+        365,
+        true,
+      ),
+      refeedDeficitKcal: requireNumberInRange(
+        raw.phases.refeedDeficitKcal,
+        'config.phases.refeedDeficitKcal',
+        -2000,
+        2000,
+      ),
+      moderateDeficitKcal: requireNumberInRange(
+        raw.phases.moderateDeficitKcal,
+        'config.phases.moderateDeficitKcal',
+        0,
+        4000,
       ),
     },
     activities: {
-      liftedKcal: finiteNumber(rawActivities.liftedKcal, fallback.activities.liftedKcal),
-      climbedLightKcal: finiteNumber(
-        rawActivities.climbedLightKcal,
-        fallback.activities.climbedLightKcal,
+      liftedKcal: requireNumberInRange(
+        raw.activities.liftedKcal,
+        'config.activities.liftedKcal',
+        0,
+        5000,
       ),
-      climbedHardKcal: finiteNumber(
-        rawActivities.climbedHardKcal,
-        fallback.activities.climbedHardKcal,
+      climbedLightKcal: requireNumberInRange(
+        raw.activities.climbedLightKcal,
+        'config.activities.climbedLightKcal',
+        0,
+        5000,
       ),
-      padel15hKcal: finiteNumber(rawActivities.padel15hKcal, fallback.activities.padel15hKcal),
-      padel2hKcal: finiteNumber(rawActivities.padel2hKcal, fallback.activities.padel2hKcal),
-      padel3hKcal: finiteNumber(rawActivities.padel3hKcal, fallback.activities.padel3hKcal),
+      climbedHardKcal: requireNumberInRange(
+        raw.activities.climbedHardKcal,
+        'config.activities.climbedHardKcal',
+        0,
+        5000,
+      ),
+      padel15hKcal: requireNumberInRange(
+        raw.activities.padel15hKcal,
+        'config.activities.padel15hKcal',
+        0,
+        5000,
+      ),
+      padel2hKcal: requireNumberInRange(
+        raw.activities.padel2hKcal,
+        'config.activities.padel2hKcal',
+        0,
+        5000,
+      ),
+      padel3hKcal: requireNumberInRange(
+        raw.activities.padel3hKcal,
+        'config.activities.padel3hKcal',
+        0,
+        5000,
+      ),
     },
     stepTiers: {
-      desk: finiteNumber(rawStepTiers.desk, fallback.stepTiers.desk),
-      normal: finiteNumber(rawStepTiers.normal, fallback.stepTiers.normal),
-      active: finiteNumber(rawStepTiers.active, fallback.stepTiers.active),
-      huge: finiteNumber(rawStepTiers.huge, fallback.stepTiers.huge),
+      desk: requireNumberInRange(raw.stepTiers.desk, 'config.stepTiers.desk', -1500, 2000),
+      normal: requireNumberInRange(raw.stepTiers.normal, 'config.stepTiers.normal', -1500, 2000),
+      active: requireNumberInRange(raw.stepTiers.active, 'config.stepTiers.active', -1500, 2000),
+      huge: requireNumberInRange(raw.stepTiers.huge, 'config.stepTiers.huge', -1500, 2000),
     },
-    proteinTargetGrams: finiteNumber(raw.proteinTargetGrams, fallback.proteinTargetGrams),
+    proteinTargetGrams: requireNumberInRange(
+      raw.proteinTargetGrams,
+      'config.proteinTargetGrams',
+      0,
+      500,
+    ),
   };
 }
 
-function sanitizeActivities(raw: unknown): ActivitySelection {
+function validateActivities(raw: unknown): ActivitySelection {
   if (!isRecord(raw)) {
     throw new Error('Invalid evening.activities object');
   }
-  const climbed =
-    typeof raw.climbed === 'string' && VALID_CLIMB.has(raw.climbed as ClimbLevel)
-      ? (raw.climbed as ClimbLevel)
-      : 'off';
-  const padel =
-    typeof raw.padel === 'string' && VALID_PADEL.has(raw.padel as PadelLevel)
-      ? (raw.padel as PadelLevel)
-      : 'off';
+  const lifted = requireBoolean(raw.lifted, 'evening.activities.lifted');
+  if (typeof raw.climbed !== 'string' || !VALID_CLIMB.has(raw.climbed as ClimbLevel)) {
+    throw new Error('Invalid evening.activities.climbed');
+  }
+  if (typeof raw.padel !== 'string' || !VALID_PADEL.has(raw.padel as PadelLevel)) {
+    throw new Error('Invalid evening.activities.padel');
+  }
   return {
-    lifted: Boolean(raw.lifted),
-    climbed,
-    padel,
+    lifted,
+    climbed: raw.climbed as ClimbLevel,
+    padel: raw.padel as PadelLevel,
   };
 }
 
-function sanitizeMorning(raw: unknown): MorningLog {
+function validateMorning(raw: unknown): MorningLog {
   if (!isRecord(raw)) {
     throw new Error('Invalid morning log');
   }
-  if (typeof raw.weightKg !== 'number' || !Number.isFinite(raw.weightKg) || raw.weightKg <= 0) {
-    throw new Error('Invalid morning.weightKg');
-  }
+  const weightKg = requireNumberInRange(raw.weightKg, 'morning.weightKg', 25, 300);
   const biofeedback = parseRating(raw.biofeedback, 'morning.biofeedback');
   const loggedAt = typeof raw.loggedAt === 'string' ? raw.loggedAt : new Date().toISOString();
   return {
-    weightKg: raw.weightKg,
+    weightKg,
     biofeedback,
     loggedAt,
   };
 }
 
-function sanitizeEvening(raw: unknown, defaultBaseBurn: number): EveningLog {
+function validateEvening(raw: unknown): EveningLog {
   if (!isRecord(raw)) {
     throw new Error('Invalid evening log');
   }
   const preMealHunger = parseRating(raw.preMealHunger, 'evening.preMealHunger');
-  if (
-    typeof raw.intakeKcal !== 'number' ||
-    !Number.isFinite(raw.intakeKcal) ||
-    raw.intakeKcal < 0
-  ) {
-    throw new Error('Invalid evening.intakeKcal');
+  const lateCravings = requireBoolean(raw.lateCravings, 'evening.lateCravings');
+  const intakeKcal = requireNumberInRange(raw.intakeKcal, 'evening.intakeKcal', 0, 15000);
+  const activities = validateActivities(raw.activities);
+
+  if (typeof raw.stepTier !== 'string' || !VALID_STEPS.has(raw.stepTier as StepTier)) {
+    throw new Error('Invalid evening.stepTier');
   }
-  const stepTier: StepTier =
-    typeof raw.stepTier === 'string' && VALID_STEPS.has(raw.stepTier as StepTier)
-      ? (raw.stepTier as StepTier)
-      : 'normal';
-  const phase: CutPhase =
-    typeof raw.phase === 'string' && VALID_PHASES.has(raw.phase as CutPhase)
-      ? (raw.phase as CutPhase)
-      : 'moderate';
-  const baseBurnSnapshot = finiteNumber(raw.baseBurnSnapshot, defaultBaseBurn);
+  const hitProtein = requireBoolean(raw.hitProtein, 'evening.hitProtein');
+  if (
+    typeof raw.baseBurnSnapshot !== 'number' ||
+    !Number.isFinite(raw.baseBurnSnapshot) ||
+    raw.baseBurnSnapshot <= 0 ||
+    raw.baseBurnSnapshot > 10000
+  ) {
+    throw new Error('Invalid evening.baseBurnSnapshot: must be > 0 and <= 10000');
+  }
+  if (typeof raw.phase !== 'string' || !VALID_PHASES.has(raw.phase as CutPhase)) {
+    throw new Error('Invalid evening.phase');
+  }
   const closedAt = typeof raw.closedAt === 'string' ? raw.closedAt : new Date().toISOString();
 
   return {
     preMealHunger,
-    lateCravings: Boolean(raw.lateCravings),
-    intakeKcal: raw.intakeKcal,
-    activities: sanitizeActivities(raw.activities),
-    stepTier,
-    hitProtein: Boolean(raw.hitProtein),
-    baseBurnSnapshot,
-    phase,
+    lateCravings,
+    intakeKcal,
+    activities,
+    stepTier: raw.stepTier as StepTier,
+    hitProtein,
+    baseBurnSnapshot: raw.baseBurnSnapshot,
+    phase: raw.phase as CutPhase,
     closedAt,
   };
 }
 
-function sanitizeEntries(
-  raw: unknown,
-  defaultBaseBurn: number,
-): Record<string, DayEntry> {
+function validateEntries(raw: unknown): Record<string, DayEntry> {
   if (!isRecord(raw)) {
     throw new Error('Missing or invalid entries map');
   }
   const entries: Record<string, DayEntry> = {};
 
   for (const [key, value] of Object.entries(raw)) {
-    if (!ISO_DATE_RE.test(key)) {
+    if (!isValidIsoDate(key)) {
       throw new Error(`Invalid entry date key: ${key}`);
     }
     if (!isRecord(value)) {
       throw new Error(`Invalid entry payload for ${key}`);
     }
+    if (value.date !== undefined && value.date !== key) {
+      throw new Error(`Mismatched entry date for ${key}`);
+    }
+
     const status = value.status;
     if (status !== 'open' && status !== 'closed') {
       throw new Error(`Invalid entry status for ${key}`);
     }
 
-    const morning = value.morning !== undefined ? sanitizeMorning(value.morning) : undefined;
-    const evening =
-      value.evening !== undefined
-        ? sanitizeEvening(value.evening, defaultBaseBurn)
-        : undefined;
+    const morning = value.morning !== undefined ? validateMorning(value.morning) : undefined;
+    const evening = value.evening !== undefined ? validateEvening(value.evening) : undefined;
 
     if (status === 'closed' && !evening) {
       throw new Error(`Closed entry ${key} is missing evening log`);
+    }
+    if (status === 'open' && evening !== undefined) {
+      throw new Error(`Open entry ${key} cannot include an evening log`);
+    }
+    if (status === 'open' && !morning) {
+      throw new Error(`Open entry ${key} is missing morning log`);
     }
 
     entries[key] = {
@@ -262,6 +359,7 @@ export function exportAppDataJson(data: AppData): string {
     config: data.config,
     entries: data.entries,
     ...(data.isDemoData !== undefined ? { isDemoData: data.isDemoData } : {}),
+    ...(data.lastBackupAt !== undefined ? { lastBackupAt: data.lastBackupAt } : {}),
   };
   return JSON.stringify(payload, null, 2);
 }
@@ -278,23 +376,57 @@ export function importAppDataJson(raw: string): AppData {
     throw new Error('Backup root must be a JSON object');
   }
 
-  const config = sanitizeConfig(parsed.config);
-  const entries = sanitizeEntries(parsed.entries, config.baseBurnKcal);
+  const config = validateConfig(parsed.config);
+  const entries = validateEntries(parsed.entries);
+
+  let lastBackupAt: string | undefined;
+  if (parsed.lastBackupAt !== undefined) {
+    if (
+      typeof parsed.lastBackupAt !== 'string' ||
+      !Number.isFinite(Date.parse(parsed.lastBackupAt))
+    ) {
+      throw new Error('Invalid lastBackupAt timestamp');
+    }
+    lastBackupAt = parsed.lastBackupAt;
+  }
 
   return {
     version: APP_DATA_VERSION,
     config,
     entries,
     isDemoData: Boolean(parsed.isDemoData),
+    ...(lastBackupAt !== undefined ? { lastBackupAt } : {}),
   };
 }
 
+/**
+ * Returns true when real user data (>=3 logged entries, non-demo) has never been backed up
+ * or lastBackupAt is older than 7 days.
+ */
+export function isBackupOverdue(data: AppData, now: Date = new Date()): boolean {
+  if (data.isDemoData) {
+    return false;
+  }
+  if (Object.keys(data.entries).length < 3) {
+    return false;
+  }
+  if (!data.lastBackupAt) {
+    return true;
+  }
+  const lastBackupMs = Date.parse(data.lastBackupAt);
+  if (!Number.isFinite(lastBackupMs)) {
+    return true;
+  }
+  return now.getTime() - lastBackupMs > BACKUP_OVERDUE_MS;
+}
+
 export function loadAppData(): AppData {
-  if (typeof window === 'undefined' || !window.localStorage) {
+  const storage = getSafeStorage();
+  if (!storage) {
     return createFreshAppData();
   }
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = storage.getItem(STORAGE_KEY);
     if (!raw) {
       return createFreshAppData();
     }
@@ -305,11 +437,12 @@ export function loadAppData(): AppData {
 }
 
 export function saveAppData(data: AppData): void {
-  if (typeof window === 'undefined' || !window.localStorage) {
+  const storage = getSafeStorage();
+  if (!storage) {
     return;
   }
   try {
-    window.localStorage.setItem(STORAGE_KEY, exportAppDataJson(data));
+    storage.setItem(STORAGE_KEY, exportAppDataJson(data));
   } catch {
     // Ignore storage quota / private browsing errors gracefully
   }

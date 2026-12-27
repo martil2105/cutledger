@@ -1,6 +1,15 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ActivitySelection, DayEntry, UserConfig } from '../types';
-import { addDays, daysBetween, formatMediumDate, formatShortDate, getTodayIso } from '../utils/dates';
+import {
+  addDays,
+  daysBetween,
+  formatMediumDate,
+  formatShortDate,
+  getLocalDateKey,
+  getTodayIso,
+  isLateNightWindow,
+  isValidIsoDate,
+} from '../utils/dates';
 import {
   DEFAULT_ACTIVITIES,
   KCAL_PER_KG_FAT,
@@ -12,12 +21,15 @@ import {
   getPhaseForCutDay,
   getPlannedDeficitForPhase,
 } from './defaults';
-import { computeCutSummary, computeWaterDropKg } from './metrics';
+import { computeCutSummary, computeWaterDropKg, simulateWhatIf } from './metrics';
 import { generate21DayDemoData } from './demoData';
 import {
   createFreshAppData,
   exportAppDataJson,
   importAppDataJson,
+  isBackupOverdue,
+  loadAppData,
+  saveAppData,
 } from '../storage/repository';
 
 function makeClosedEntry(
@@ -61,7 +73,7 @@ function makeClosedEntry(
 }
 
 describe('dates utilities', () => {
-  it('performs DST-safe calendar arithmetic and formatting', () => {
+  it('performs DST-safe calendar arithmetic, formatting, and real calendar date validation', () => {
     expect(addDays('2026-12-27', -20)).toBe('2026-12-07');
     expect(addDays('2026-12-27', 5)).toBe('2027-01-01');
     expect(daysBetween('2026-12-07', '2026-12-27')).toBe(20);
@@ -69,6 +81,27 @@ describe('dates utilities', () => {
     expect(formatShortDate('2026-12-27')).toBe('Dec 27');
     expect(formatMediumDate('2026-12-27')).toBe('Sun, Dec 27');
     expect(getTodayIso()).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+
+    // Real calendar roundtrip validation
+    expect(isValidIsoDate('2026-02-28')).toBe(true);
+    expect(isValidIsoDate('2024-02-29')).toBe(true); // leap year
+    expect(isValidIsoDate('2026-02-29')).toBe(false); // non-leap year
+    expect(isValidIsoDate('2026-02-31')).toBe(false);
+    expect(isValidIsoDate('2026-04-31')).toBe(false);
+    expect(isValidIsoDate('2026-13-45')).toBe(false);
+    expect(isValidIsoDate('2026-00-00')).toBe(false);
+  });
+
+  it('computes timezone-safe local date keys and late-night window boundaries (00:00–03:59)', () => {
+    expect(getLocalDateKey(new Date(2026, 11, 27, 0, 5, 0))).toBe('2026-12-27');
+    expect(getLocalDateKey(new Date(2026, 11, 27, 23, 55, 0))).toBe('2026-12-27');
+    expect(getLocalDateKey(new Date(2026, 0, 1, 0, 0, 1))).toBe('2026-01-01');
+
+    expect(isLateNightWindow(new Date(2026, 11, 26, 23, 59, 59))).toBe(false);
+    expect(isLateNightWindow(new Date(2026, 11, 27, 0, 0, 0))).toBe(true);
+    expect(isLateNightWindow(new Date(2026, 11, 27, 2, 30, 0))).toBe(true);
+    expect(isLateNightWindow(new Date(2026, 11, 27, 3, 59, 59))).toBe(true);
+    expect(isLateNightWindow(new Date(2026, 11, 27, 4, 0, 0))).toBe(false);
   });
 });
 
@@ -106,7 +139,7 @@ describe('defaults & live OMAD budget calculations', () => {
     expect(cfg.proteinTargetGrams).toBe(170);
   });
 
-  it('computes activity, step, phase, and live OMAD dinner budget accurately', () => {
+  it('computes activity, step, phase, and live OMAD dinner budget accurately with guards', () => {
     const cfg = createDefaultConfig('2026-12-07');
     expect(
       computeActivityKcal({ lifted: true, climbed: 'hard', padel: '2h' }, cfg.activities),
@@ -119,6 +152,16 @@ describe('defaults & live OMAD budget calculations', () => {
     expect(getPhaseForCutDay(15, cfg)).toBe('refeed');
     expect(getPhaseForCutDay(17, cfg)).toBe('refeed');
     expect(getPhaseForCutDay(18, cfg)).toBe('moderate');
+
+    // Fractional sprintDays/refeedDays are floored safely
+    const fracCfg: UserConfig = {
+      ...cfg,
+      phases: { ...cfg.phases, sprintDays: 3.9, refeedDays: 2.7 },
+    };
+    expect(getPhaseForCutDay(3, fracCfg)).toBe('sprint');
+    expect(getPhaseForCutDay(4, fracCfg)).toBe('refeed');
+    expect(getPhaseForCutDay(5, fracCfg)).toBe('refeed');
+    expect(getPhaseForCutDay(6, fracCfg)).toBe('moderate');
 
     const overridden: UserConfig = { ...cfg, activePhaseMode: 'refeed' };
     expect(getPhaseForCutDay(3, overridden, false)).toBe('sprint');
@@ -137,13 +180,25 @@ describe('defaults & live OMAD budget calculations', () => {
       config: cfg,
     });
     // nonTef = 2070 + 225 + 600 + 130 = 3025, tef = 0.12
-    // targetDinner = round((3025 - 1300) / 0.88) = round(1960.227) = 1960
     expect(budget.nonTefBurnKcal).toBe(3025);
     expect(budget.tefRate).toBe(0.12);
     expect(budget.targetDinnerKcal).toBe(1960);
     expect(budget.estBurnAtTargetKcal).toBe(Math.round(3025 + 1960 * 0.12));
     expect(budget.estBurnAtIntakeKcal).toBe(Math.round(3025 + 1800 * 0.12));
     expect(budget.projectedDeficitKcal).toBe(Math.round(3025 + 1800 * 0.12) - 1800);
+
+    // Negative programmatic intake clamps to 0 (no negative TEF)
+    const budgetNegIntake = calculateLiveDayBudget({
+      baseBurnKcal: 2070,
+      plannedDeficitKcal: 1300,
+      activities: DEFAULT_ACTIVITIES,
+      stepTier: 'normal',
+      hitProtein: true,
+      intakeKcal: -500,
+      config: cfg,
+    });
+    expect(budgetNegIntake.estBurnAtIntakeKcal).toBe(2070);
+    expect(budgetNegIntake.projectedDeficitKcal).toBe(2070);
 
     const budgetNoIntake = calculateLiveDayBudget({
       baseBurnKcal: 2070,
@@ -182,7 +237,7 @@ describe('water drop curve', () => {
   });
 });
 
-describe('core metrics formulas (A-J)', () => {
+describe('core metrics formulas (A-J) & edge-case regressions', () => {
   it('handles fresh Day 1 empty state cleanly', () => {
     const cfg = createDefaultConfig('2026-12-27');
     const summary = computeCutSummary(cfg, {}, '2026-12-27');
@@ -229,19 +284,17 @@ describe('core metrics formulas (A-J)', () => {
     expect(openDay.estBurnKcal).toBeNull();
     expect(openDay.deficitKcal).toBeNull();
     expect(openDay.cumDeficitKcal).toBeCloseTo(1190, 5);
-    // EWMA updates on open day: 0.15 * 71.0 + 0.85 * 72.0 = 71.85
     expect(openDay.ewmaWeightKg).toBeCloseTo(71.85, 6);
-    // Rolling 7d deficit ignores open day (does NOT average in 0)
     expect(summary.rolling7dDeficitKcal).toBeCloseTo(1190, 5);
   });
 
-  it('handles surplus days adding back to Calorie Debt and respects baseBurnSnapshot immutability', () => {
+  it('handles Day 1 large surplus (3500 kcal) and respects baseBurnSnapshot immutability', () => {
     const cfg = createDefaultConfig('2026-12-25');
     const entries: Record<string, DayEntry> = {
       '2026-12-25': makeClosedEntry('2026-12-25', {
         weightKg: 72.0,
-        intakeKcal: 3000,
-        hitProtein: false, // TEF 10% = 300; estBurn = 2070 + 300 = 2370; deficit = -630 (surplus)
+        intakeKcal: 3500,
+        hitProtein: true, // TEF 12% = 420; estBurn = 2490; deficit = -1010 (surplus)
         baseBurnSnapshot: 2070,
       }),
     };
@@ -251,11 +304,58 @@ describe('core metrics formulas (A-J)', () => {
     const summary = computeCutSummary(updatedCfg, entries, '2026-12-25');
 
     expect(summary.days[0].baseBurnUsed).toBe(2070);
-    expect(summary.days[0].estBurnKcal).toBeCloseTo(2370, 5);
-    expect(summary.days[0].deficitKcal).toBeCloseTo(-630, 5);
-    expect(summary.remainingDebtKcal).toBeCloseTo(36190 + 630, 5);
+    expect(summary.days[0].estBurnKcal).toBeCloseTo(2490, 5);
+    expect(summary.days[0].deficitKcal).toBeCloseTo(-1010, 5);
+    expect(summary.cumDeficitKcal).toBeCloseTo(-1010, 5);
+    expect(summary.remainingDebtKcal).toBeCloseTo(36190 + 1010, 5);
+    expect(summary.pureFatLostKg).toBeCloseTo(-1010 / KCAL_PER_KG_FAT, 6);
     expect(summary.debtProgressPct).toBe(0);
-    expect(summary.projectedFinishDate).toBeNull(); // negative rolling deficit => no projected finish
+    expect(summary.daysRemainingAtPace).toBeNull();
+    expect(summary.projectedFinishDate).toBeNull();
+  });
+
+  it('handles evening-only closed day (no morning weigh-in) cleanly', () => {
+    const cfg = createDefaultConfig('2026-12-27');
+    const entries: Record<string, DayEntry> = {
+      '2026-12-27': makeClosedEntry('2026-12-27', {
+        intakeKcal: 1200,
+        hitProtein: true, // TEF = 144, burn = 2214, deficit = 1014
+      }),
+    };
+    const summary = computeCutSummary(cfg, entries, '2026-12-27');
+    expect(summary.closedDaysCount).toBe(1);
+    expect(summary.remainingDebtKcal).toBeCloseTo(36190 - 1014, 5);
+    expect(summary.latestWeightKg).toBeNull();
+    expect(summary.latestEwmaWeightKg).toBeNull();
+    expect(summary.latestWeightVsPredictedKg).toBeNull();
+    expect(summary.days[0].morningWeightKg).toBeNull();
+    expect(summary.days[0].ewmaWeightKg).toBeNull();
+  });
+
+  it('isolates future-dated entries (> todayDate) from all summary-level aggregates', () => {
+    const start = '2026-12-01';
+    const cfg = createDefaultConfig(start);
+    const entries: Record<string, DayEntry> = {
+      '2026-12-01': makeClosedEntry('2026-12-01', {
+        weightKg: 72.0,
+        intakeKcal: 1000, // deficit = 1190
+        hitProtein: true,
+      }),
+      '2026-12-02': makeClosedEntry('2026-12-02', {
+        weightKg: 71.0,
+        intakeKcal: 1000, // deficit = 1190 (future relative to todayDate='2026-12-01')
+        hitProtein: false,
+      }),
+    };
+
+    const summary = computeCutSummary(cfg, entries, '2026-12-01');
+    expect(summary.closedDaysCount).toBe(1);
+    expect(summary.cumDeficitKcal).toBeCloseTo(1190, 5);
+    expect(summary.remainingDebtKcal).toBeCloseTo(36190 - 1190, 5);
+    expect(summary.latestWeightKg).toBe(72.0);
+    expect(summary.latestEwmaWeightKg).toBeCloseTo(72.0, 5);
+    expect(summary.proteinStreakDays).toBe(1);
+    expect(summary.proteinHitRatePct).toBe(100);
   });
 
   it('enforces 14-day Phase-Switch Lock (Days 1-14 locked, Day 15+ unlocked) and ±100 kcal recalibration cap', () => {
@@ -263,11 +363,10 @@ describe('core metrics formulas (A-J)', () => {
     const cfg = createDefaultConfig(start);
     const entries: Record<string, DayEntry> = {};
 
-    // Create 15 days where weight barely moves despite ~1190 kcal/day formula deficit => large negative Live TDEE delta
     for (let i = 0; i < 15; i++) {
       const date = addDays(start, i);
       entries[date] = makeClosedEntry(date, {
-        weightKg: 72.0, // flat weight => back-calculated Live TDEE = avgIntake (1000) vs estBurn (2190) => delta = -1190
+        weightKg: 72.0,
         biofeedback: 4,
         intakeKcal: 1000,
         hitProtein: true,
@@ -277,6 +376,7 @@ describe('core metrics formulas (A-J)', () => {
     }
 
     const summaryDay14 = computeCutSummary(cfg, entries, addDays(start, 13));
+    expect(summaryDay14.closedDaysCount).toBe(14); // future Day 15 isolated
     expect(summaryDay14.recalibration.unlocked).toBe(false);
     expect(summaryDay14.recalibration.shouldPrompt).toBe(false);
     expect(summaryDay14.days[13].liveTdeeUnlocked).toBe(false);
@@ -289,7 +389,7 @@ describe('core metrics formulas (A-J)', () => {
     expect(summaryDay15.days[14].rolling14dAvgEstBurnKcal).toBeCloseTo(2190, 3);
     expect(summaryDay15.recalibration.shouldPrompt).toBe(true);
     expect(summaryDay15.recalibration.rawDeltaKcal).toBeCloseTo(-1190, 3);
-    expect(summaryDay15.recalibration.suggestedAdjustmentKcal).toBe(-100); // capped at -100
+    expect(summaryDay15.recalibration.suggestedAdjustmentKcal).toBe(-100);
 
     // Positive divergence test: weight drops rapidly => positive delta capped at +100
     const entriesFastLoss: Record<string, DayEntry> = {};
@@ -309,13 +409,27 @@ describe('core metrics formulas (A-J)', () => {
     expect(summaryPos.recalibration.suggestedAdjustmentKcal).toBe(100);
   });
 
-  it('triggers Diet Fatigue Radar on both combined threshold and 3 consecutive high-hunger days', () => {
+  it('triggers Diet Fatigue Radar accurately while preventing false positives on 1-day logs & unlogged gaps', () => {
     const start = '2026-12-01';
     const cfg = createDefaultConfig(start);
 
-    // Case 1: consecutiveHighHungerDays >= 3 even with great biofeedback (5)
+    // Guard 1: Single hungry/low-bio day followed by 3 unlogged gap days must NOT fire refeedAdvisory
+    const sparseHunger: Record<string, DayEntry> = {
+      [start]: makeClosedEntry(start, {
+        weightKg: 72.0,
+        biofeedback: 2,
+        preMealHunger: 5,
+      }),
+    };
+    const sSparse = computeCutSummary(cfg, sparseHunger, addDays(start, 3));
+    expect(sSparse.days[0].refeedAdvisory).toBe(false); // n = 1 < 3
+    expect(sSparse.days[1].consecutiveHighHungerDays).toBe(0); // unlogged gap resets streak
+    expect(sSparse.days[2].consecutiveHighHungerDays).toBe(0);
+    expect(sSparse.days[3].refeedAdvisory).toBe(false);
+
+    // Case 2: 3 consecutive logged high-hunger days fire refeedAdvisory (and open Day 4 preserves streak)
     const entriesHungerOnly: Record<string, DayEntry> = {};
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 3; i++) {
       const date = addDays(start, i);
       entriesHungerOnly[date] = makeClosedEntry(date, {
         weightKg: 72.0 - i * 0.1,
@@ -323,14 +437,25 @@ describe('core metrics formulas (A-J)', () => {
         preMealHunger: 4,
       });
     }
+    entriesHungerOnly[addDays(start, 3)] = {
+      date: addDays(start, 3),
+      status: 'open',
+      morning: {
+        weightKg: 71.7,
+        biofeedback: 5,
+        loggedAt: `${addDays(start, 3)}T07:30:00.000Z`,
+      },
+    };
     const s1 = computeCutSummary(cfg, entriesHungerOnly, addDays(start, 3));
     expect(s1.days[0].consecutiveHighHungerDays).toBe(1);
     expect(s1.days[1].consecutiveHighHungerDays).toBe(2);
     expect(s1.days[1].refeedAdvisory).toBe(false);
     expect(s1.days[2].consecutiveHighHungerDays).toBe(3);
     expect(s1.days[2].refeedAdvisory).toBe(true);
+    expect(s1.days[3].consecutiveHighHungerDays).toBe(3); // preserved on open day, not inflated to 4
+    expect(s1.days[3].refeedAdvisory).toBe(true);
 
-    // Case 2: combined threshold (rolling7dHunger >= 3.6 && rolling7dBiofeedback <= 2.6)
+    // Case 3: combined threshold (n >= 3, rolling7dHunger >= 3.6 && rolling7dBiofeedback <= 2.6)
     const entriesCombined: Record<string, DayEntry> = {};
     const hungers: (1 | 2 | 3 | 4 | 5)[] = [3, 4, 4, 4, 4];
     const bios: (1 | 2 | 3 | 4 | 5)[] = [3, 3, 2, 2, 2];
@@ -343,20 +468,34 @@ describe('core metrics formulas (A-J)', () => {
       });
     }
     const s2 = computeCutSummary(cfg, entriesCombined, addDays(start, 4));
-    // Day 5: mean hunger = 19/5 = 3.8 (>= 3.6, < 4.0), mean bio = 12/5 = 2.4 (<= 2.6)
     expect(s2.days[4].consecutiveHighHungerDays).toBe(0);
     expect(s2.days[4].rolling7dHunger).toBeCloseTo(3.8, 5);
     expect(s2.days[4].rolling7dBiofeedback).toBeCloseTo(2.4, 5);
     expect(s2.days[4].refeedAdvisory).toBe(true);
   });
 
+  it('suppresses projected finish date when pace would exceed 365 days', () => {
+    const start = '2026-12-01';
+    const cfg = createDefaultConfig(start);
+    // baseBurn 2070, hitProtein false (10% TEF): intake 2290 => estBurn = 2299 => deficit = +9 kcal/day
+    // 36181 / 9 = 4021 days (> 365) => suppressed to null
+    const entries: Record<string, DayEntry> = {
+      [start]: makeClosedEntry(start, {
+        weightKg: 72.0,
+        intakeKcal: 2290,
+        hitProtein: false,
+      }),
+    };
+    const summary = computeCutSummary(cfg, entries, start);
+    expect(summary.rolling7dDeficitKcal).toBeCloseTo(9, 5);
+    expect(summary.daysRemainingAtPace).toBeNull();
+    expect(summary.projectedFinishDate).toBeNull();
+  });
+
   it('computes exact predicted weight, milestones, projected finish date, and guards Live TDEE on sparse data', () => {
     const start = '2026-12-01';
     const cfg = createDefaultConfig(start);
 
-    // Exact milestones for default config (72kg, 17.1% start BF, 1.2kg water drop, 36190 debt)
-    // startFatMass = 12.312, estLeanMass = 58.488
-    // 15% BF => targetFat = 58.488 * 0.15 / 0.85 = 10.32141 => lost = 1.99059 => deficit = 15327.5 => rem = 20862
     const empty = computeCutSummary(cfg, {}, start);
     expect(empty.startFatMassKg).toBeCloseTo(12.312, 4);
     expect(empty.estLeanMassKg).toBeCloseTo(58.488, 4);
@@ -391,14 +530,11 @@ describe('core metrics formulas (A-J)', () => {
     expect(sparseSummary.recalibration.liveTdeeKcal).toBeNull();
     expect(sparseSummary.recalibration.shouldPrompt).toBe(false);
 
-    // Check predicted weight formula D on Day 15 (5 closed days * 1190 = 5950 kcal, waterDrop = 1.2)
     const day15 = sparseSummary.days[14];
     expect(day15.cutDay).toBe(15);
     expect(day15.waterDropKg).toBe(1.2);
     expect(day15.predictedWeightKg).toBeCloseTo(72.0 - 1.2 - 5950 / KCAL_PER_KG_FAT, 6);
 
-    // Projected finish date formula F: remaining = 36190 - 5950 = 30240, rolling7dDeficit = 1190
-    // daysRemaining = ceil(30240 / 1190) = 26
     expect(sparseSummary.daysRemainingAtPace).toBe(Math.ceil((36190 - 5950) / 1190));
     expect(sparseSummary.projectedFinishDate).toBe(
       addDays(addDays(start, 14), Math.ceil((36190 - 5950) / 1190)),
@@ -406,8 +542,8 @@ describe('core metrics formulas (A-J)', () => {
   });
 });
 
-describe('21-day demo dataset', () => {
-  it('meets every narrative and mathematical requirement', () => {
+describe('21-day demo dataset & single-tap recalibration dismissal', () => {
+  it('meets every narrative, visual-coherence, and mathematical requirement', () => {
     const today = '2026-12-27';
     const demo = generate21DayDemoData(today);
     expect(demo.isDemoData).toBe(true);
@@ -434,16 +570,15 @@ describe('21-day demo dataset', () => {
       expect(d.deficitKcal!).toBeLessThanOrEqual(1450);
     }
 
-    // Days 8-11 water-retention stall (~69.7-69.9 kg) + Day 12 whoosh drop (~68.8 kg)
+    // Days 8-11 water-retention stall (~69.7-69.9 kg) + Day 12 whoosh drop
     for (let i = 7; i <= 10; i++) {
       expect(summary.days[i].morningWeightKg!).toBeGreaterThanOrEqual(69.7);
       expect(summary.days[i].morningWeightKg!).toBeLessThanOrEqual(69.9);
-      // Predicted weight keeps dropping monotonically during stall
       expect(summary.days[i].predictedWeightKg).toBeLessThan(
         summary.days[i - 1].predictedWeightKg,
       );
     }
-    expect(summary.days[11].morningWeightKg!).toBeLessThanOrEqual(68.9);
+    expect(summary.days[11].morningWeightKg!).toBeLessThanOrEqual(68.6);
     expect(summary.days[10].morningWeightKg! - summary.days[11].morningWeightKg!).toBeGreaterThanOrEqual(
       1.0,
     );
@@ -452,7 +587,7 @@ describe('21-day demo dataset', () => {
     expect(summary.days[12].refeedAdvisory).toBe(true);
     expect(summary.days[13].refeedAdvisory).toBe(true);
 
-    // Days 15-17 Refeed near maintenance & biofeedback rebound
+    // Days 15-17 Refeed near maintenance, +0.8 kg bump, biofeedback rebound
     for (let i = 14; i <= 16; i++) {
       expect(summary.days[i].phase).toBe('refeed');
       expect(Math.abs(summary.days[i].deficitKcal!)).toBeLessThanOrEqual(50);
@@ -470,6 +605,10 @@ describe('21-day demo dataset', () => {
       expect(summary.days[i].deficitKcal!).toBeLessThanOrEqual(650);
     }
 
+    // Day 21 vs Curve sits tightly in realistic +0.60..+0.85 kg range
+    expect(summary.latestWeightVsPredictedKg!).toBeGreaterThanOrEqual(0.6);
+    expect(summary.latestWeightVsPredictedKg!).toBeLessThanOrEqual(0.85);
+
     // Days 1-14 Phase-Switch Lock active, Day 15+ unlocked
     expect(summary.days[13].liveTdeeUnlocked).toBe(false);
     expect(summary.days[13].liveTdeeKcal).toBeNull();
@@ -479,8 +618,23 @@ describe('21-day demo dataset', () => {
     // Day 21 Recalibration prompt fires with -100 kcal cap
     expect(summary.recalibration.unlocked).toBe(true);
     expect(summary.recalibration.shouldPrompt).toBe(true);
-    expect(Math.abs(summary.recalibration.rawDeltaKcal!)).toBeGreaterThanOrEqual(150);
+    expect(summary.recalibration.rawDeltaKcal!).toBeLessThanOrEqual(-170);
+    expect(summary.recalibration.rawDeltaKcal!).toBeGreaterThanOrEqual(-215);
     expect(summary.recalibration.suggestedAdjustmentKcal).toBe(-100);
+
+    // Applying 1-tap -100 kcal recalibration updates config.baseBurnKcal, preserves historical debt,
+    // and cleanly dismisses shouldPrompt!
+    const recalibratedCfg: UserConfig = {
+      ...demo.config,
+      baseBurnKcal: demo.config.baseBurnKcal + summary.recalibration.suggestedAdjustmentKcal!,
+    };
+    const afterRecal = computeCutSummary(recalibratedCfg, demo.entries, today);
+    expect(recalibratedCfg.baseBurnKcal).toBe(1970);
+    expect(afterRecal.remainingDebtKcal).toBe(summary.remainingDebtKcal);
+    expect(afterRecal.days[19].baseBurnUsed).toBe(2070); // historical snapshot immutable
+    expect(afterRecal.recalibration.shouldPrompt).toBe(false);
+    expect(afterRecal.recalibration.suggestedAdjustmentKcal).toBeNull();
+    expect(Math.abs(afterRecal.recalibration.rawDeltaKcal!)).toBeLessThan(150);
 
     // Open Day 21 does NOT subtract from debt
     expect(summary.days[20].status).toBe('open');
@@ -490,11 +644,288 @@ describe('21-day demo dataset', () => {
     // Protein streak & hit rate
     expect(summary.proteinStreakDays).toBe(9);
     expect(summary.proteinHitRatePct).toBeCloseTo(90, 5);
+
+    // v2 Cut Intelligence & Yesterday Rescue on demo data
+    expect(summary.yesterdayRescue).toBeNull();
+    expect(summary.cutIntelligence.unlocked).toBe(true);
+    expect(summary.cutIntelligence.weeklyPace).not.toBeNull();
+    expect(summary.cutIntelligence.weeklyPace!.status).toBe('optimal');
+    expect(summary.cutIntelligence.weeklyPace!.badgeLabel).toBe('Muscle-safe zone');
+    expect(summary.cutIntelligence.weeklyPace!.weeklyPacePctBw).toBeCloseTo(0.61, 1);
+    expect(summary.cutIntelligence.hungerLag.hasEnoughData).toBe(true);
+    expect(summary.cutIntelligence.hungerLag.lagDetected).toBe(true);
+    expect(summary.cutIntelligence.hungerLag.drivenByPadel).toBe(true);
   });
 });
 
-describe('storage repository JSON export/import roundtrip', () => {
-  it('roundtrips demo data cleanly and rejects invalid JSON payloads', () => {
+describe('v2 gap-safe math, yesterday rescue, What-If simulator, and Cut Intelligence', () => {
+  it('maintains EWMA continuity, debt carry-forward, and true calendar deltaDays for Live TDEE across multi-day gaps', () => {
+    const start = '2026-12-01';
+    const cfg = createDefaultConfig(start);
+    const entries: Record<string, DayEntry> = {};
+
+    // Log 15 calendar days (offsets 0..14) skipping offsets 5, 6, 7 (3-day unlogged gap) => 12 closed days (>= 10)
+    const skipped = new Set([5, 6, 7]);
+    for (let i = 0; i <= 14; i++) {
+      if (skipped.has(i)) continue;
+      const date = addDays(start, i);
+      entries[date] = makeClosedEntry(date, {
+        weightKg: Number((72.0 - i * 0.1).toFixed(2)),
+        intakeKcal: 1200, // estBurn = 2070 + 144 = 2214, deficit = 1014
+        hitProtein: true,
+        baseBurnSnapshot: 2070,
+      });
+    }
+
+    const summary = computeCutSummary(cfg, entries, addDays(start, 14));
+    expect(summary.closedDaysCount).toBe(12);
+
+    // Unlogged gap days have null EWMA and carry forward cumulative debt untouched
+    expect(summary.days[5].status).toBe('unlogged');
+    expect(summary.days[5].ewmaWeightKg).toBeNull();
+    expect(summary.days[5].cumDeficitKcal).toBeCloseTo(summary.days[4].cumDeficitKcal, 5);
+    expect(summary.days[7].cumDeficitKcal).toBeCloseTo(summary.days[4].cumDeficitKcal, 5);
+
+    // EWMA resumes continuously after gap: 0.15 * W_8 + 0.85 * EWMA_4
+    const expectedEwmaAfterGap = 0.15 * 71.2 + 0.85 * summary.days[4].ewmaWeightKg!;
+    expect(summary.days[8].ewmaWeightKg).toBeCloseTo(expectedEwmaAfterGap, 6);
+
+    // Live TDEE on Day 15 uses TRUE calendar deltaDays = 14 (NOT 12 array items!)
+    const day15 = summary.days[14];
+    expect(day15.liveTdeeUnlocked).toBe(true);
+    const expectedLiveTdee =
+      1200 + ((summary.days[0].ewmaWeightKg! - day15.ewmaWeightKg!) * KCAL_PER_KG_FAT) / 14;
+    expect(day15.liveTdeeKcal).toBeCloseTo(expectedLiveTdee, 5);
+  });
+
+  it('detects yesterdayRescue accurately for open, missing-with-prior, fresh Day 1, and closed yesterday', () => {
+    const today = '2026-12-27';
+    const yesterday = '2026-12-26';
+    const twoDaysAgo = '2026-12-25';
+    const cfg = createDefaultConfig(twoDaysAgo);
+
+    // Fresh Day 1 (empty) => null
+    expect(computeCutSummary(cfg, {}, today).yesterdayRescue).toBeNull();
+
+    // Only today logged (no prior entries) => null
+    const onlyToday: Record<string, DayEntry> = {
+      [today]: {
+        date: today,
+        status: 'open',
+        morning: { weightKg: 72.0, biofeedback: 4, loggedAt: `${today}T07:00:00.000Z` },
+      },
+    };
+    expect(computeCutSummary(cfg, onlyToday, today).yesterdayRescue).toBeNull();
+
+    // Yesterday open => reason: 'open'
+    const yesterdayOpen: Record<string, DayEntry> = {
+      [yesterday]: {
+        date: yesterday,
+        status: 'open',
+        morning: { weightKg: 71.8, biofeedback: 4, loggedAt: `${yesterday}T07:00:00.000Z` },
+      },
+    };
+    expect(computeCutSummary(cfg, yesterdayOpen, today).yesterdayRescue).toEqual({
+      yesterdayDate: yesterday,
+      reason: 'open',
+    });
+
+    // Yesterday missing + entry exists before yesterday => reason: 'missing'
+    const yesterdayMissing: Record<string, DayEntry> = {
+      [twoDaysAgo]: makeClosedEntry(twoDaysAgo, { weightKg: 72.0 }),
+    };
+    expect(computeCutSummary(cfg, yesterdayMissing, today).yesterdayRescue).toEqual({
+      yesterdayDate: yesterday,
+      reason: 'missing',
+    });
+
+    // Yesterday closed => null
+    const yesterdayClosed: Record<string, DayEntry> = {
+      [twoDaysAgo]: makeClosedEntry(twoDaysAgo, { weightKg: 72.0 }),
+      [yesterday]: makeClosedEntry(yesterday, { weightKg: 71.7 }),
+    };
+    expect(computeCutSummary(cfg, yesterdayClosed, today).yesterdayRescue).toBeNull();
+  });
+
+  it('simulates What-If social meals, Padel burns, 3-day neutralization, and fallback pace without mutating state', () => {
+    const today = '2026-12-27';
+    const demo = generate21DayDemoData(today);
+    const summary = computeCutSummary(demo.config, demo.entries, today);
+    const beforeDebt = summary.remainingDebtKcal;
+
+    // Positive social meal (+1000 kcal)
+    const social = simulateWhatIf(summary, 1000);
+    expect(social.paceSource).toBe('rolling7d');
+    expect(social.simulatedRemainingDebtKcal).toBeCloseTo(beforeDebt + 1000, 5);
+    expect(social.deltaDaysExact).toBe(2.2);
+    expect(social.baselineFinishDate).toBe('2027-02-01');
+    expect(social.simulatedFinishDate).toBe('2027-02-03');
+    expect(social.neutralize3DayExtraPerDayKcal).toBe(333);
+    expect(social.neutralize3DayDailyDeficitKcal).toBe(793);
+
+    // Negative Padel burn (-600 kcal)
+    const padel = simulateWhatIf(summary, -600);
+    expect(padel.simulatedRemainingDebtKcal).toBeCloseTo(beforeDebt - 600, 5);
+    expect(padel.deltaDaysExact).toBe(-1.3);
+    expect(padel.neutralize3DayExtraPerDayKcal).toBe(-200);
+    expect(padel.neutralize3DayDailyDeficitKcal).toBe(260);
+
+    // Zero delta produces clean 0 (no -0)
+    const zero = simulateWhatIf(summary, 0);
+    expect(Object.is(zero.deltaDaysExact, 0)).toBe(true);
+    expect(Object.is(zero.neutralize3DayExtraPerDayKcal, 0)).toBe(true);
+
+    // Original summary completely untouched
+    expect(summary.remainingDebtKcal).toBe(beforeDebt);
+
+    // Fallback to plannedPhase when rolling7dDeficitKcal is null (Fresh Day 1 Sprint = 1300)
+    const freshCfg = createDefaultConfig(today);
+    const freshSummary = computeCutSummary(freshCfg, {}, today);
+    const freshSim = simulateWhatIf(freshSummary, 1300);
+    expect(freshSim.paceSource).toBe('plannedPhase');
+    expect(freshSim.paceUsedKcalPerDay).toBe(1300);
+    expect(freshSim.deltaDaysExact).toBe(1);
+
+    // Fallback to 600 when both rolling7d and plannedDeficitTodayKcal are 0 (Refeed override)
+    const refeedSummary = computeCutSummary(
+      { ...freshCfg, activePhaseMode: 'refeed' },
+      {},
+      today,
+    );
+    const refeedSim = simulateWhatIf(refeedSummary, 600);
+    expect(refeedSim.paceSource).toBe('plannedPhase');
+    expect(refeedSim.paceUsedKcalPerDay).toBe(600);
+    expect(refeedSim.deltaDaysExact).toBe(1);
+  });
+
+  it('evaluates Cut Intelligence Weekly Pace thresholds across Sprint, Moderate, and Refeed phases', () => {
+    const start = '2026-12-01';
+    const baseCfg = createDefaultConfig(start);
+
+    const build7Days = (
+      intakeKcal: number,
+      phaseMode: 'sprint' | 'moderate' | 'refeed',
+      weightKg = 70.0,
+    ) => {
+      const cfg: UserConfig = { ...baseCfg, startWeightKg: weightKg, activePhaseMode: phaseMode };
+      const entries: Record<string, DayEntry> = {};
+      for (let i = 0; i < 7; i++) {
+        const d = addDays(start, i);
+        entries[d] = makeClosedEntry(d, {
+          weightKg,
+          intakeKcal,
+          hitProtein: false, // TEF 10%: deficit = 2070 - 0.9 * intake
+          phase: phaseMode,
+        });
+      }
+      return computeCutSummary(cfg, entries, addDays(start, 6));
+    };
+
+    // Sprint: 70kg => 1.0%/wk = 0.7 kg/wk = 770 kcal/day; 1.4%/wk = 1078 kcal/day; 1.9%/wk = 1463 kcal/day
+    // Below sprint (< 1.1%/wk): intake 1450 => deficit = 765 (~0.99%/wk)
+    const sprintBelow = build7Days(1450, 'sprint');
+    expect(sprintBelow.cutIntelligence.unlocked).toBe(true);
+    expect(sprintBelow.cutIntelligence.weeklyPace!.status).toBe('below');
+    expect(sprintBelow.cutIntelligence.weeklyPace!.badgeLabel).toBe('Below sprint pace');
+
+    // Optimal sprint (1.1-1.7%/wk): intake 1100 => deficit = 1080 (~1.40%/wk)
+    const sprintOpt = build7Days(1100, 'sprint');
+    expect(sprintOpt.cutIntelligence.weeklyPace!.status).toBe('optimal');
+    expect(sprintOpt.cutIntelligence.weeklyPace!.badgeLabel).toBe('Optimal sprint');
+
+    // Warning sprint (> 1.7%/wk): intake 650 => deficit = 1485 (~1.93%/wk)
+    const sprintWarn = build7Days(650, 'sprint');
+    expect(sprintWarn.cutIntelligence.weeklyPace!.status).toBe('warning');
+    expect(sprintWarn.cutIntelligence.weeklyPace!.badgeLabel).toBe('Aggressive — watch recovery');
+
+    // Moderate: < 0.5% below, 0.5-1.0% optimal, 1.0-1.1% upper guardrail, > 1.1% warning
+    expect(build7Days(2000, 'moderate').cutIntelligence.weeklyPace!.status).toBe('below'); // deficit 270 (~0.35%)
+    expect(build7Days(1650, 'moderate').cutIntelligence.weeklyPace!.badgeLabel).toBe('Muscle-safe zone'); // deficit 585 (~0.76%)
+    expect(build7Days(1400, 'moderate').cutIntelligence.weeklyPace!.badgeLabel).toBe('Upper guardrail'); // deficit 810 (~1.05%)
+    expect(build7Days(1200, 'moderate').cutIntelligence.weeklyPace!.status).toBe('warning'); // deficit 990 (~1.29%)
+
+    // Refeed: neutral
+    const refeed = build7Days(2300, 'refeed');
+    expect(refeed.cutIntelligence.weeklyPace!.status).toBe('neutral');
+    expect(refeed.cutIntelligence.weeklyPace!.badgeLabel).toBe('Maintenance / Glycogen Reset');
+
+    // Locked when < 7 closed days
+    const lockedEntries: Record<string, DayEntry> = {};
+    for (let i = 0; i < 6; i++) {
+      const d = addDays(start, i);
+      lockedEntries[d] = makeClosedEntry(d, { weightKg: 70 });
+    }
+    const locked = computeCutSummary(baseCfg, lockedEntries, addDays(start, 5));
+    expect(locked.cutIntelligence.unlocked).toBe(false);
+    expect(locked.cutIntelligence.closedDaysCount).toBe(6);
+  });
+
+  it('detects 24h Hunger Lag accurately for Padel lag, non-Padel lag, flat hunger, and skips gapped pairs', () => {
+    const start = '2026-12-01';
+    const cfg = createDefaultConfig(start);
+
+    // 1. Positive lag driven by non-Padel 1300+ kcal deficit days
+    const nonPadelEntries: Record<string, DayEntry> = {
+      [addDays(start, 0)]: makeClosedEntry(addDays(start, 0), { intakeKcal: 700, preMealHunger: 2 }), // deficit 1454 (high)
+      [addDays(start, 1)]: makeClosedEntry(addDays(start, 1), { intakeKcal: 1500, preMealHunger: 4 }), // after high -> 4; std day
+      [addDays(start, 2)]: makeClosedEntry(addDays(start, 2), { intakeKcal: 700, preMealHunger: 2 }), // after std -> 2; high day
+      [addDays(start, 3)]: makeClosedEntry(addDays(start, 3), { intakeKcal: 1500, preMealHunger: 5 }), // after high -> 5; std day
+      [addDays(start, 4)]: makeClosedEntry(addDays(start, 4), { intakeKcal: 1500, preMealHunger: 2 }), // after std -> 2
+    };
+    const nonPadelSummary = computeCutSummary(cfg, nonPadelEntries, addDays(start, 4));
+    expect(nonPadelSummary.cutIntelligence.hungerLag.hasEnoughData).toBe(true);
+    expect(nonPadelSummary.cutIntelligence.hungerLag.lagDetected).toBe(true);
+    expect(nonPadelSummary.cutIntelligence.hungerLag.drivenByPadel).toBe(false);
+    expect(nonPadelSummary.cutIntelligence.hungerLag.hungerDelta).toBeCloseTo(2.5, 5);
+    expect(nonPadelSummary.cutIntelligence.hungerLag.observation).toContain('high-output days');
+
+    // 2. No lag when next-day hunger is steady across high-output and standard days
+    const flatEntries: Record<string, DayEntry> = {
+      [addDays(start, 0)]: makeClosedEntry(addDays(start, 0), {
+        activities: { lifted: false, climbed: 'off', padel: '2h' },
+        intakeKcal: 2000,
+        preMealHunger: 2,
+      }),
+      [addDays(start, 1)]: makeClosedEntry(addDays(start, 1), { intakeKcal: 1500, preMealHunger: 2 }),
+      [addDays(start, 2)]: makeClosedEntry(addDays(start, 2), {
+        activities: { lifted: false, climbed: 'off', padel: '2h' },
+        intakeKcal: 2000,
+        preMealHunger: 2,
+      }),
+      [addDays(start, 3)]: makeClosedEntry(addDays(start, 3), { intakeKcal: 1500, preMealHunger: 2 }),
+      [addDays(start, 4)]: makeClosedEntry(addDays(start, 4), { intakeKcal: 1500, preMealHunger: 2 }),
+    };
+    const flatSummary = computeCutSummary(cfg, flatEntries, addDays(start, 4));
+    expect(flatSummary.cutIntelligence.hungerLag.hasEnoughData).toBe(true);
+    expect(flatSummary.cutIntelligence.hungerLag.lagDetected).toBe(false);
+    expect(flatSummary.cutIntelligence.hungerLag.observation).toBe(
+      'No strong next-day hunger lag detected',
+    );
+
+    // 3. Gap immunity: entries separated by unlogged days are never paired
+    const gappedEntries: Record<string, DayEntry> = {
+      [addDays(start, 0)]: makeClosedEntry(addDays(start, 0), {
+        activities: { lifted: false, climbed: 'off', padel: '2h' },
+        preMealHunger: 2,
+      }),
+      // offset 1 skipped!
+      [addDays(start, 2)]: makeClosedEntry(addDays(start, 2), { preMealHunger: 5 }),
+      // offset 3 skipped!
+      [addDays(start, 4)]: makeClosedEntry(addDays(start, 4), { preMealHunger: 5 }),
+    };
+    const gappedSummary = computeCutSummary(cfg, gappedEntries, addDays(start, 4));
+    expect(gappedSummary.cutIntelligence.hungerLag.highOutputSampleCount).toBe(0);
+    expect(gappedSummary.cutIntelligence.hungerLag.standardSampleCount).toBe(0);
+    expect(gappedSummary.cutIntelligence.hungerLag.hasEnoughData).toBe(false);
+  });
+});
+
+describe('storage repository JSON export/import & SecurityError hardening', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('roundtrips demo data cleanly and strictly rejects malformed/out-of-range JSON payloads', () => {
     const demo = generate21DayDemoData('2026-12-27');
     const serialized = exportAppDataJson(demo);
     const restored = importAppDataJson(serialized);
@@ -510,11 +941,54 @@ describe('storage repository JSON export/import roundtrip', () => {
     expect(preserved.config.startDate).toBe('2026-12-28');
     expect(preserved.entries).toEqual({});
 
+    // Syntax & root errors
     expect(() => importAppDataJson('{not valid json')).toThrow(/Invalid JSON/);
     expect(() => importAppDataJson('{}')).toThrow(/config/);
     expect(() =>
       importAppDataJson(JSON.stringify({ config: demo.config, entries: 'bad' })),
     ).toThrow(/entries/);
+
+    // Impossible calendar dates rejected
+    expect(() =>
+      importAppDataJson(
+        JSON.stringify({ config: { ...demo.config, startDate: '2026-02-31' }, entries: {} }),
+      ),
+    ).toThrow(/startDate/);
+    expect(() =>
+      importAppDataJson(
+        JSON.stringify({
+          config: demo.config,
+          entries: { '2026-13-45': demo.entries['2026-12-27'] },
+        }),
+      ),
+    ).toThrow(/date key/);
+
+    // Out-of-range & wrong-type config rejected
+    expect(() =>
+      importAppDataJson(
+        JSON.stringify({
+          config: { ...demo.config, startingCalorieDebtKcal: -5000 },
+          entries: {},
+        }),
+      ),
+    ).toThrow(/startingCalorieDebtKcal/);
+    expect(() =>
+      importAppDataJson(
+        JSON.stringify({ config: { ...demo.config, baseBurnKcal: 0 }, entries: {} }),
+      ),
+    ).toThrow(/baseBurnKcal/);
+    expect(() =>
+      importAppDataJson(
+        JSON.stringify({ config: { ...demo.config, startWeightKg: '72' }, entries: {} }),
+      ),
+    ).toThrow(/startWeightKg/);
+    expect(() =>
+      importAppDataJson(
+        JSON.stringify({ config: { ...demo.config, activePhaseMode: 'turbo' }, entries: {} }),
+      ),
+    ).toThrow(/activePhaseMode/);
+
+    // Mismatched entry status / invalid evening fields rejected
     expect(() =>
       importAppDataJson(
         JSON.stringify({
@@ -523,5 +997,121 @@ describe('storage repository JSON export/import roundtrip', () => {
         }),
       ),
     ).toThrow(/missing evening/);
+    expect(() =>
+      importAppDataJson(
+        JSON.stringify({
+          config: demo.config,
+          entries: {
+            '2026-12-27': {
+              ...demo.entries['2026-12-26'],
+              date: '2026-12-27',
+              status: 'open',
+            },
+          },
+        }),
+      ),
+    ).toThrow(/cannot include an evening/);
+    expect(() =>
+      importAppDataJson(
+        JSON.stringify({
+          config: demo.config,
+          entries: { '2026-12-27': { date: '2026-12-27', status: 'open' } },
+        }),
+      ),
+    ).toThrow(/missing morning/);
+    expect(() =>
+      importAppDataJson(
+        JSON.stringify({
+          config: demo.config,
+          entries: {
+            '2026-12-26': {
+              ...demo.entries['2026-12-26'],
+              evening: { ...demo.entries['2026-12-26'].evening!, baseBurnSnapshot: 0 },
+            },
+          },
+        }),
+      ),
+    ).toThrow(/baseBurnSnapshot/);
+    expect(() =>
+      importAppDataJson(
+        JSON.stringify({
+          config: demo.config,
+          entries: {
+            '2026-12-26': {
+              ...demo.entries['2026-12-26'],
+              evening: { ...demo.entries['2026-12-26'].evening!, intakeKcal: 20000 },
+            },
+          },
+        }),
+      ),
+    ).toThrow(/intakeKcal/);
+    expect(() =>
+      importAppDataJson(
+        JSON.stringify({
+          config: demo.config,
+          entries: {
+            '2026-12-26': {
+              ...demo.entries['2026-12-26'],
+              evening: {
+                ...demo.entries['2026-12-26'].evening!,
+                activities: { lifted: false, climbed: 'extreme', padel: 'off' },
+              },
+            },
+          },
+        }),
+      ),
+    ).toThrow(/climbed/);
+  });
+
+  it('falls back safely when window.localStorage getter throws SecurityError', () => {
+    const mockWindow = {};
+    Object.defineProperty(mockWindow, 'localStorage', {
+      get() {
+        throw new Error('SecurityError: The operation is insecure.');
+      },
+      configurable: true,
+    });
+    vi.stubGlobal('window', mockWindow);
+
+    const loaded = loadAppData();
+    expect(loaded.entries).toEqual({});
+    expect(loaded.isDemoData).toBe(false);
+    expect(() => saveAppData(loaded)).not.toThrow();
+  });
+
+  it('validates lastBackupAt timestamps and accurately flags overdue backups', () => {
+    const now = new Date('2026-12-27T12:00:00.000Z');
+    const demo = generate21DayDemoData('2026-12-27');
+
+    // Demo data is never overdue
+    expect(isBackupOverdue(demo, now)).toBe(false);
+
+    // Real data with < 3 entries is not overdue
+    const fresh = createFreshAppData('2026-12-27');
+    fresh.entries['2026-12-25'] = makeClosedEntry('2026-12-25', { weightKg: 72 });
+    fresh.entries['2026-12-26'] = makeClosedEntry('2026-12-26', { weightKg: 71.8 });
+    expect(isBackupOverdue(fresh, now)).toBe(false);
+
+    // Real data with >= 3 entries and no lastBackupAt IS overdue
+    fresh.entries['2026-12-27'] = makeClosedEntry('2026-12-27', { weightKg: 71.5 });
+    expect(isBackupOverdue(fresh, now)).toBe(true);
+
+    // Backed up 3 days ago => not overdue
+    const recentBackup = { ...fresh, lastBackupAt: '2026-12-24T12:00:00.000Z' };
+    expect(isBackupOverdue(recentBackup, now)).toBe(false);
+
+    // Backed up > 7 days ago => overdue
+    const staleBackup = { ...fresh, lastBackupAt: '2026-12-19T11:59:59.000Z' };
+    expect(isBackupOverdue(staleBackup, now)).toBe(true);
+
+    // Export/import roundtrips valid lastBackupAt and rejects invalid timestamps
+    const roundtripped = importAppDataJson(exportAppDataJson(recentBackup));
+    expect(roundtripped.lastBackupAt).toBe('2026-12-24T12:00:00.000Z');
+
+    expect(() =>
+      importAppDataJson(
+        JSON.stringify({ ...recentBackup, lastBackupAt: 'not-a-timestamp' }),
+      ),
+    ).toThrow(/lastBackupAt/);
   });
 });

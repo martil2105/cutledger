@@ -82,6 +82,7 @@ export interface AppData {
   config: UserConfig;
   entries: Record<string, DayEntry>; // keyed by YYYY-MM-DD
   isDemoData?: boolean;
+  lastBackupAt?: string;
 }
 
 export interface ComputedDayMetrics {
@@ -161,6 +162,59 @@ export interface BodyFatMilestone {
   remainingDebtKcal: number;
 }
 
+export interface YesterdayRescueStatus {
+  yesterdayDate: string;
+  reason: 'open' | 'missing';
+}
+
+export interface WhatIfSimulation {
+  deltaKcal: number; // +kcal extra intake/surplus, -kcal extra burn/deficit
+  baselineRemainingDebtKcal: number;
+  simulatedRemainingDebtKcal: number;
+  paceUsedKcalPerDay: number;
+  paceSource: 'rolling7d' | 'plannedPhase';
+  baselineDaysRemaining: number | null;
+  simulatedDaysRemaining: number | null;
+  deltaDaysExact: number | null; // e.g. +1.3 or -0.8
+  baselineFinishDate: string | null;
+  simulatedFinishDate: string | null;
+  neutralize3DayDailyDeficitKcal: number;
+  neutralize3DayExtraPerDayKcal: number;
+}
+
+export type PaceSafetyStatus = 'optimal' | 'warning' | 'below' | 'neutral';
+
+export interface WeeklyPaceInsight {
+  weeklyFatLossKg: number;
+  weeklyPacePctBw: number;
+  referenceWeightKg: number;
+  phase: CutPhase;
+  status: PaceSafetyStatus;
+  badgeLabel: string;
+  detailLine: string;
+}
+
+export interface HungerLagInsight {
+  hasEnoughData: boolean;
+  highOutputSampleCount: number;
+  standardSampleCount: number;
+  avgNextDayHungerHighOutput: number | null;
+  avgNextDayHungerStandard: number | null;
+  hungerDelta: number | null;
+  drivenByPadel: boolean;
+  lagDetected: boolean;
+  headline: string;
+  observation: string;
+}
+
+export interface CutIntelligence {
+  unlocked: boolean; // closedDaysCount >= 7
+  closedDaysCount: number;
+  minClosedDaysRequired: number; // 7
+  weeklyPace: WeeklyPaceInsight | null;
+  hungerLag: HungerLagInsight;
+}
+
 export interface CutSummary {
   todayDate: string;
   currentCutDay: number;
@@ -200,4 +254,7 @@ export interface CutSummary {
   recalibration: RecalibrationAdvice;
   milestones: BodyFatMilestone[];
   plannedCurve: PlannedBurndownPoint[];
+
+  yesterdayRescue: YesterdayRescueStatus | null;
+  cutIntelligence: CutIntelligence;
 }

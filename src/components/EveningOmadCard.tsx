@@ -45,12 +45,16 @@ export interface LiveDayBudget {
 
 export interface EveningOmadCardProps {
   config: UserConfig;
-  todayEntry: DayEntry | undefined;
-  todayMetrics: ComputedDayMetrics | undefined;
+  targetEntry: DayEntry | undefined;
+  targetMetrics: ComputedDayMetrics | undefined;
   currentPhase: CutPhase;
   draft: EveningDraft;
   liveBudget: LiveDayBudget;
   isEditing: boolean;
+  showLateNightSwitch: boolean;
+  loggingTarget: 'yesterday' | 'today';
+  yesterdayDateLabel?: string;
+  onChangeLoggingTarget: (target: 'yesterday' | 'today') => void;
   onChangeDraft: (updater: (prev: EveningDraft) => EveningDraft) => void;
   onStartEdit: () => void;
   onCancelEdit: () => void;
@@ -58,6 +62,8 @@ export interface EveningOmadCardProps {
     evening: Omit<EveningLog, 'closedAt' | 'baseBurnSnapshot' | 'phase'> & { phase?: CutPhase }
   ) => void;
 }
+
+const MAX_INTAKE_KCAL = 15000;
 
 interface HungerOption {
   score: 1 | 2 | 3 | 4 | 5;
@@ -82,7 +88,7 @@ const HUNGER_OPTIONS: HungerOption[] = [
   },
   {
     score: 3,
-    label: 'Noticeable',
+    label: 'Moderate',
     activeClass: 'bg-sky-500/18 border-sky-500/60 text-sky-200 ring-1 ring-sky-500/30',
     badgeClass: 'bg-sky-500/10 border-sky-500/25 text-sky-300',
   },
@@ -122,39 +128,86 @@ export function parseIntakeKcal(raw: string): number | null {
   const digits = raw.replace(/\D/g, '');
   if (!digits) return null;
   const parsed = Number.parseInt(digits, 10);
-  if (!Number.isFinite(parsed) || parsed < 0 || parsed > 15000) return null;
+  if (!Number.isFinite(parsed) || parsed < 0 || parsed > MAX_INTAKE_KCAL) return null;
   return parsed;
 }
 
 export function EveningOmadCard({
   config,
-  todayEntry,
-  todayMetrics,
+  targetEntry,
+  targetMetrics,
   currentPhase,
   draft,
   liveBudget,
   isEditing,
+  showLateNightSwitch,
+  loggingTarget,
+  yesterdayDateLabel,
+  onChangeLoggingTarget,
   onChangeDraft,
   onStartEdit,
   onCancelEdit,
   onSaveEvening,
 }: EveningOmadCardProps): JSX.Element {
-  const isClosed = todayEntry?.status === 'closed' && Boolean(todayEntry.evening);
+  const isTargetingYesterday = showLateNightSwitch && loggingTarget === 'yesterday';
+  const isClosed = targetEntry?.status === 'closed' && Boolean(targetEntry.evening);
+
+  const lateNightToggleBar = showLateNightSwitch ? (
+    <div className="rounded-xl bg-[#0D0D11] border border-amber-500/25 p-1.5 flex items-center justify-between gap-2">
+      <span className="text-[11px] font-medium text-amber-200/90 pl-1.5 whitespace-nowrap shrink-0">
+        Logging for:
+      </span>
+      <div
+        className="grid grid-cols-2 gap-1 flex-1 max-w-[196px] min-w-0"
+        role="radiogroup"
+        aria-label="Late-night OMAD logging date"
+      >
+        <button
+          type="button"
+          role="radio"
+          aria-checked={loggingTarget === 'yesterday'}
+          onClick={() => onChangeLoggingTarget('yesterday')}
+          className={`min-h-[44px] px-2 rounded-lg text-[11px] min-[360px]:text-xs font-semibold truncate active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70 transition-transform ${
+            loggingTarget === 'yesterday'
+              ? 'bg-amber-500/20 border border-amber-500/50 text-amber-200'
+              : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
+          }`}
+        >
+          Yesterday
+        </button>
+        <button
+          type="button"
+          role="radio"
+          aria-checked={loggingTarget === 'today'}
+          onClick={() => onChangeLoggingTarget('today')}
+          className={`min-h-[44px] px-2 rounded-lg text-[11px] min-[360px]:text-xs font-semibold truncate active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70 transition-transform ${
+            loggingTarget === 'today'
+              ? 'bg-teal-500/20 border border-teal-500/50 text-teal-200'
+              : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
+          }`}
+        >
+          Today
+        </button>
+      </div>
+    </div>
+  ) : null;
 
   // Closed-day receipt summary card
-  if (isClosed && !isEditing && todayEntry?.evening) {
-    const evening = todayEntry.evening;
+  if (isClosed && !isEditing && targetEntry?.evening) {
+    const evening = targetEntry.evening;
     const estBurn = Math.round(
-      todayMetrics?.estBurnKcal ?? liveBudget.estBurnAtIntakeKcal
+      targetMetrics?.estBurnKcal ?? liveBudget.estBurnAtIntakeKcal
     );
     const deficit = Math.round(
-      todayMetrics?.deficitKcal ?? estBurn - evening.intakeKcal
+      targetMetrics?.deficitKcal ?? estBurn - evening.intakeKcal
     );
-    const tefPct = Math.round((todayMetrics?.tefRate ?? (evening.hitProtein ? 0.12 : 0.1)) * 100);
+    const tefPct = Math.round(
+      (targetMetrics?.tefRate ?? (evening.hitProtein ? 0.12 : 0.1)) * 100
+    );
     const activityKcal =
-      todayMetrics?.activityKcal ?? computeActivityKcal(evening.activities, config.activities);
+      targetMetrics?.activityKcal ?? computeActivityKcal(evening.activities, config.activities);
     const stepAdj =
-      todayMetrics?.stepAdjKcal ?? computeStepAdjKcal(evening.stepTier, config.stepTiers);
+      targetMetrics?.stepAdjKcal ?? computeStepAdjKcal(evening.stepTier, config.stepTiers);
 
     const hungerOption =
       HUNGER_OPTIONS.find((opt) => opt.score === evening.preMealHunger) ?? HUNGER_OPTIONS[2];
@@ -182,11 +235,19 @@ export function EveningOmadCard({
     const isRefeedOrMaint =
       !isSurplus && (deficit === 0 || (evening.phase === 'refeed' && deficit <= 200));
 
+    const deficitTitle = isSurplus
+      ? 'Final Surplus'
+      : isRefeedOrMaint
+        ? evening.phase === 'refeed'
+          ? 'Refeed'
+          : 'Maintenance'
+        : 'Final Deficit';
+
     const deficitColorClass = isSurplus
       ? 'text-rose-400'
       : isRefeedOrMaint
         ? 'text-amber-300'
-        : 'text-emerald-400';
+        : 'text-teal-400';
 
     const deficitLabel = isSurplus
       ? `+${Math.abs(deficit).toLocaleString()}`
@@ -197,11 +258,13 @@ export function EveningOmadCard({
     const deficitSubLabel = isSurplus
       ? 'Added to debt'
       : deficit === 0
-        ? 'Maintenance'
+        ? 'No debt change'
         : 'Deducted from debt';
 
     return (
-      <section className="card-surface rounded-2xl p-4 space-y-3.5">
+      <section className="card-surface rounded-2xl p-3.5 min-[360px]:p-4 space-y-3.5">
+        {lateNightToggleBar}
+
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <div className="w-7 h-7 rounded-lg bg-emerald-500/12 border border-emerald-500/25 flex items-center justify-center shrink-0">
@@ -220,7 +283,7 @@ export function EveningOmadCard({
           <button
             type="button"
             onClick={onStartEdit}
-            className="min-h-[44px] px-3 rounded-xl bg-[#18181F] border border-[#282834] text-zinc-200 text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[#20202A] active:scale-[0.97] transition shrink-0"
+            className="min-h-[44px] px-3 rounded-xl bg-[#18181F] border border-[#282834] text-zinc-200 text-xs font-medium inline-flex items-center gap-1.5 hover:bg-[#20202A] active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70 transition-transform shrink-0"
           >
             <Pencil className="w-3.5 h-3.5 text-zinc-400" />
             <span>Edit Evening</span>
@@ -228,22 +291,22 @@ export function EveningOmadCard({
         </div>
 
         {/* Receipt 3-Column Metrics */}
-        <div className="grid grid-cols-3 gap-2">
-          <div className="rounded-xl bg-[#0D0D11] border border-[#202028] px-2.5 py-2.5 min-w-0">
+        <div className="grid grid-cols-3 gap-1.5 min-[360px]:gap-2">
+          <div className="rounded-xl bg-[#0D0D11] border border-[#202028] px-2 min-[360px]:px-2.5 py-2.5 min-w-0">
             <div className="text-[10px] font-medium uppercase tracking-[0.06em] text-zinc-500 truncate">
               Dinner
             </div>
-            <div className="text-[15px] font-semibold text-zinc-100 tabular-nums mt-0.5 truncate">
+            <div className="text-[14px] min-[360px]:text-[15px] font-semibold text-zinc-100 tabular-nums mt-0.5 truncate">
               {evening.intakeKcal.toLocaleString()}
             </div>
             <div className="text-[10px] text-zinc-500 mt-0.5 truncate">kcal intake</div>
           </div>
 
-          <div className="rounded-xl bg-[#0D0D11] border border-[#202028] px-2.5 py-2.5 min-w-0">
+          <div className="rounded-xl bg-[#0D0D11] border border-[#202028] px-2 min-[360px]:px-2.5 py-2.5 min-w-0">
             <div className="text-[10px] font-medium uppercase tracking-[0.06em] text-zinc-500 truncate">
               Est. Burn
             </div>
-            <div className="text-[15px] font-semibold text-zinc-100 tabular-nums mt-0.5 truncate">
+            <div className="text-[14px] min-[360px]:text-[15px] font-semibold text-zinc-100 tabular-nums mt-0.5 truncate">
               {estBurn.toLocaleString()}
             </div>
             <div className="text-[10px] text-zinc-500 tabular-nums mt-0.5 truncate">
@@ -251,11 +314,13 @@ export function EveningOmadCard({
             </div>
           </div>
 
-          <div className="rounded-xl bg-[#0D0D11] border border-[#202028] px-2.5 py-2.5 min-w-0">
+          <div className="rounded-xl bg-[#0D0D11] border border-[#202028] px-2 min-[360px]:px-2.5 py-2.5 min-w-0">
             <div className="text-[10px] font-medium uppercase tracking-[0.06em] text-zinc-500 truncate">
-              Final Deficit
+              {deficitTitle}
             </div>
-            <div className={`text-[15px] font-semibold tabular-nums mt-0.5 truncate ${deficitColorClass}`}>
+            <div
+              className={`text-[14px] min-[360px]:text-[15px] font-semibold tabular-nums mt-0.5 truncate ${deficitColorClass}`}
+            >
               {deficitLabel}
             </div>
             <div className="text-[10px] text-zinc-500 mt-0.5 truncate">{deficitSubLabel}</div>
@@ -314,6 +379,11 @@ export function EveningOmadCard({
 
   // Open / Editing Evening OMAD Close-Out Form
   const parsedIntake = parseIntakeKcal(draft.intakeInput);
+  const hasRawInput = draft.intakeInput.trim() !== '';
+  const isIntakeOutOfRange = hasRawInput && parsedIntake === null;
+
+  const estBurnLive =
+    parsedIntake !== null ? liveBudget.estBurnAtIntakeKcal : liveBudget.estBurnAtTargetKcal;
 
   const handleCycleClimb = (): void => {
     onChangeDraft((prev) => {
@@ -339,10 +409,18 @@ export function EveningOmadCard({
 
   const handleQuickAdd = (delta: number): void => {
     onChangeDraft((prev) => {
-      const current = parseIntakeKcal(prev.intakeInput) ?? 0;
-      const next = Math.min(15000, current + delta);
+      const rawVal = Number.parseInt(prev.intakeInput.replace(/\D/g, ''), 10);
+      const current = Number.isFinite(rawVal) ? rawVal : 0;
+      const next = Math.min(MAX_INTAKE_KCAL, current + delta);
       return { ...prev, intakeInput: String(next) };
     });
+  };
+
+  const handleFillTarget = (): void => {
+    onChangeDraft((prev) => ({
+      ...prev,
+      intakeInput: String(Math.min(MAX_INTAKE_KCAL, Math.max(0, liveBudget.targetDinnerKcal))),
+    }));
   };
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>): void => {
@@ -377,36 +455,48 @@ export function EveningOmadCard({
   const climbStage = CLIMB_CYCLE.indexOf(draft.activities.climbed);
   const padelStage = PADEL_CYCLE.indexOf(draft.activities.padel);
 
-  // Close Day button styling + live deficit preview
+  // Close Day / Close Yesterday button styling + live deficit preview (unified debt-impact sign)
   const projectedDeficit = liveBudget.projectedDeficitKcal;
   const canSubmit = parsedIntake !== null;
 
-  let ctaLabel = 'Enter Dinner Calories to Close Day';
+  let ctaLabel = isIntakeOutOfRange
+    ? `Dinner calories must be 0–${MAX_INTAKE_KCAL.toLocaleString()} kcal`
+    : isTargetingYesterday
+      ? 'Enter Dinner Calories to Close Yesterday'
+      : 'Enter Dinner Calories to Close Day';
   let ctaClass = 'bg-zinc-800/80 border border-zinc-700/50 text-zinc-500 cursor-not-allowed';
 
   if (canSubmit && projectedDeficit !== null) {
-    const verb = isClosed && isEditing ? 'Update Day' : 'Close Day';
+    const verb =
+      isClosed && isEditing
+        ? 'Update Day'
+        : isTargetingYesterday
+          ? 'Close Yesterday'
+          : 'Close Day';
     if (projectedDeficit < 0) {
       ctaLabel = `${verb} · +${Math.abs(projectedDeficit).toLocaleString()} kcal surplus`;
-      ctaClass = 'bg-rose-500 hover:bg-rose-400 active:scale-[0.99] text-white';
+      ctaClass = 'bg-rose-500 hover:bg-rose-400 active:scale-[0.97] text-white';
     } else if (
       projectedDeficit === 0 ||
       (currentPhase === 'refeed' && projectedDeficit <= 200)
     ) {
       ctaLabel =
         projectedDeficit === 0
-          ? `${verb} · Maintenance (0 kcal)`
-          : `${verb} · ${projectedDeficit.toLocaleString()} kcal refeed`;
-      ctaClass = 'bg-amber-400 hover:bg-amber-300 active:scale-[0.99] text-zinc-950';
+          ? `${verb} · 0 kcal maintenance`
+          : `${verb} · -${projectedDeficit.toLocaleString()} kcal refeed`;
+      ctaClass = 'bg-amber-400 hover:bg-amber-300 active:scale-[0.97] text-zinc-950';
     } else {
-      ctaLabel = `${verb} · ${projectedDeficit.toLocaleString()} kcal deficit`;
-      ctaClass = 'bg-teal-500 hover:bg-teal-400 active:scale-[0.99] text-zinc-950';
+      ctaLabel = `${verb} · -${projectedDeficit.toLocaleString()} kcal deficit`;
+      ctaClass = 'bg-teal-500 hover:bg-teal-400 active:scale-[0.97] text-zinc-950';
     }
   }
 
   return (
-    <section className="card-surface rounded-2xl p-4">
+    <section className="card-surface rounded-2xl p-3.5 min-[360px]:p-4">
       <form onSubmit={handleSubmit} className="space-y-4">
+        {/* Late-Night Target Switcher (00:00-03:59 when yesterday is open) */}
+        {lateNightToggleBar}
+
         {/* Header */}
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
@@ -417,8 +507,8 @@ export function EveningOmadCard({
               <div className="text-[10px] font-semibold uppercase tracking-[0.08em] text-zinc-500">
                 Step 2 · PM
               </div>
-              <h2 className="text-sm font-semibold text-zinc-100 leading-tight">
-                Evening OMAD Close-Out
+              <h2 className="text-[13px] min-[360px]:text-sm font-semibold text-zinc-100 leading-tight truncate">
+                Evening OMAD<span className="hidden min-[360px]:inline"> Close-Out</span>
               </h2>
             </div>
           </div>
@@ -427,13 +517,23 @@ export function EveningOmadCard({
             <button
               type="button"
               onClick={onCancelEdit}
-              className="min-h-[44px] px-3 rounded-xl text-xs font-medium text-zinc-400 hover:text-zinc-200 transition"
+              className="min-h-[44px] px-3 rounded-xl text-xs font-medium text-zinc-400 hover:text-zinc-200 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70 transition-transform"
             >
               Cancel
             </button>
           ) : (
-            <span className="text-[11px] font-medium text-zinc-500 tabular-nums shrink-0">
-              {todayEntry?.status === 'open' ? 'Open day' : 'Draft'}
+            <span
+              className={`text-[11px] font-medium tabular-nums shrink-0 ${
+                isTargetingYesterday ? 'text-amber-300' : 'text-zinc-500'
+              }`}
+            >
+              {isTargetingYesterday
+                ? yesterdayDateLabel
+                  ? `${yesterdayDateLabel} · Open`
+                  : 'Yesterday'
+                : targetEntry?.status === 'open'
+                  ? 'Open day'
+                  : 'Draft'}
             </span>
           )}
         </div>
@@ -448,7 +548,7 @@ export function EveningOmadCard({
               onClick={() =>
                 onChangeDraft((prev) => ({ ...prev, lateCravings: !prev.lateCravings }))
               }
-              className={`min-h-[44px] px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition active:scale-[0.97] ${
+              className={`min-h-[44px] px-2.5 min-[360px]:px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70 active:scale-[0.97] transition-transform shrink-0 ${
                 draft.lateCravings
                   ? 'bg-amber-500/15 border-amber-500/50 text-amber-200'
                   : 'bg-[#16161C] border-[#262632] text-zinc-400 hover:text-zinc-200'
@@ -459,11 +559,15 @@ export function EveningOmadCard({
                   draft.lateCravings ? 'bg-amber-400' : 'bg-zinc-600'
                 }`}
               />
-              <span>Late cravings?</span>
+              <span className="whitespace-nowrap">Late cravings?</span>
             </button>
           </div>
 
-          <div className="grid grid-cols-5 gap-1.5" role="radiogroup" aria-label="Pre-Meal Hunger">
+          <div
+            className="grid grid-cols-5 gap-1 min-[360px]:gap-1.5"
+            role="radiogroup"
+            aria-label="Pre-Meal Hunger"
+          >
             {HUNGER_OPTIONS.map((opt) => {
               const isSelected = draft.preMealHunger === opt.score;
               return (
@@ -475,7 +579,7 @@ export function EveningOmadCard({
                   onClick={() =>
                     onChangeDraft((prev) => ({ ...prev, preMealHunger: opt.score }))
                   }
-                  className={`min-h-[52px] px-0.5 py-1.5 rounded-xl border flex flex-col items-center justify-center gap-0.5 transition active:scale-[0.97] ${
+                  className={`min-h-[52px] min-w-0 px-0.5 py-1.5 rounded-xl border flex flex-col items-center justify-center gap-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70 active:scale-[0.97] transition-transform ${
                     isSelected
                       ? opt.activeClass
                       : 'bg-[#16161C] border-[#252530] text-zinc-400 hover:bg-[#1C1C24] hover:text-zinc-200'
@@ -484,7 +588,7 @@ export function EveningOmadCard({
                   <span className="text-[15px] font-semibold leading-none tabular-nums">
                     {opt.score}
                   </span>
-                  <span className="text-[9.5px] leading-tight tracking-tight truncate max-w-full">
+                  <span className="text-[8.5px] min-[360px]:text-[9.5px] leading-tight tracking-tight truncate max-w-full">
                     {opt.label}
                   </span>
                 </button>
@@ -493,7 +597,7 @@ export function EveningOmadCard({
           </div>
         </div>
 
-        {/* 2. Dinner Calories (kcal) + Quick-Add Chips + Clear */}
+        {/* 2. Live In-Form Budget Echo + Dinner Calories (kcal) + Target & Quick-Add Chips */}
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
             <label
@@ -506,7 +610,7 @@ export function EveningOmadCard({
               type="button"
               onClick={() => onChangeDraft((prev) => ({ ...prev, intakeInput: '' }))}
               disabled={draft.intakeInput === ''}
-              className={`min-h-[44px] px-2.5 -my-2 rounded-lg text-xs font-medium transition ${
+              className={`min-h-[44px] px-2.5 -my-2 rounded-lg text-xs font-medium active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70 transition-transform ${
                 draft.intakeInput !== ''
                   ? 'text-zinc-400 hover:text-zinc-100'
                   : 'text-zinc-600 cursor-default'
@@ -516,16 +620,60 @@ export function EveningOmadCard({
             </button>
           </div>
 
-          <div className="h-[52px] rounded-xl bg-[#0D0D11] border border-[#272732] focus-within:border-teal-500/60 px-3.5 flex items-center justify-between gap-2 transition">
+          {/* Compact live 1-row budget echo so Activity Chip taps stay visible without scrolling up */}
+          <div className="rounded-xl bg-[#0D0D11] border border-[#22222C] px-2.5 py-2 flex items-center justify-between gap-2 text-[10.5px] min-[360px]:text-[11px] tabular-nums">
+            <div className="flex items-center gap-1 min-[360px]:gap-1.5 min-w-0 truncate">
+              <span className="text-teal-300 font-semibold whitespace-nowrap">
+                Target {liveBudget.targetDinnerKcal.toLocaleString()}
+              </span>
+              <span className="text-zinc-600 shrink-0">·</span>
+              <span className="text-zinc-300 font-medium whitespace-nowrap">
+                Burn {estBurnLive.toLocaleString()} kcal
+              </span>
+            </div>
+
+            {parsedIntake !== null && projectedDeficit !== null ? (
+              <span
+                className={`font-semibold whitespace-nowrap shrink-0 ${
+                  projectedDeficit < 0
+                    ? 'text-rose-400'
+                    : projectedDeficit === 0 ||
+                        (currentPhase === 'refeed' && projectedDeficit <= 200)
+                      ? 'text-amber-300'
+                      : 'text-teal-300'
+                }`}
+              >
+                {projectedDeficit < 0
+                  ? `+${Math.abs(projectedDeficit).toLocaleString()}`
+                  : projectedDeficit === 0
+                    ? '0 kcal'
+                    : `-${projectedDeficit.toLocaleString()}`}
+              </span>
+            ) : (
+              <span className="text-zinc-500 font-medium whitespace-nowrap shrink-0">
+                TEF {Math.round(liveBudget.tefRate * 100)}%
+              </span>
+            )}
+          </div>
+
+          <div
+            className={`h-[52px] rounded-xl bg-[#0D0D11] border px-3.5 flex items-center justify-between gap-2 transition ${
+              isIntakeOutOfRange
+                ? 'border-rose-500/70 focus-within:border-rose-400'
+                : 'border-[#272732] focus-within:border-teal-500/60'
+            }`}
+          >
             <input
               id="dinner-calories-input"
               type="text"
               inputMode="numeric"
               pattern="[0-9]*"
               autoComplete="off"
+              aria-invalid={isIntakeOutOfRange}
+              aria-describedby={isIntakeOutOfRange ? 'dinner-calories-error' : undefined}
               value={draft.intakeInput}
               onChange={(e) => {
-                const digits = e.target.value.replace(/\D/g, '').slice(0, 5);
+                const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
                 onChangeDraft((prev) => ({ ...prev, intakeInput: digits }));
               }}
               placeholder={String(liveBudget.targetDinnerKcal)}
@@ -534,13 +682,32 @@ export function EveningOmadCard({
             <span className="text-xs font-medium text-zinc-500 shrink-0">kcal</span>
           </div>
 
-          <div className="grid grid-cols-3 gap-2">
+          {isIntakeOutOfRange && (
+            <p
+              id="dinner-calories-error"
+              role="alert"
+              className="text-[11px] font-medium text-rose-400 tabular-nums"
+            >
+              Dinner calories must be between 0 and {MAX_INTAKE_KCAL.toLocaleString()} kcal.
+            </p>
+          )}
+
+          {/* 1-tap Target quick-fill + +100 / +250 / +500 chips */}
+          <div className="grid grid-cols-[1.65fr_1fr_1fr_1fr] gap-1 min-[360px]:gap-1.5">
+            <button
+              type="button"
+              onClick={handleFillTarget}
+              aria-label={`Fill target dinner calories: ${liveBudget.targetDinnerKcal} kcal`}
+              className="min-h-[44px] min-w-0 px-1 min-[360px]:px-1.5 rounded-xl bg-teal-500/12 border border-teal-500/35 text-teal-200 text-[10.5px] min-[360px]:text-[11px] sm:text-xs font-semibold tabular-nums whitespace-nowrap truncate hover:bg-teal-500/20 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70 transition-transform"
+            >
+              Target ({liveBudget.targetDinnerKcal.toLocaleString()})
+            </button>
             {QUICK_ADD_AMOUNTS.map((amount) => (
               <button
                 key={amount}
                 type="button"
                 onClick={() => handleQuickAdd(amount)}
-                className="min-h-[44px] rounded-xl bg-[#18181F] border border-[#282834] text-zinc-200 text-xs font-semibold tabular-nums hover:bg-[#20202A] active:scale-[0.97] transition"
+                className="min-h-[44px] min-w-0 rounded-xl bg-[#18181F] border border-[#282834] text-zinc-200 text-[11px] min-[360px]:text-xs font-semibold tabular-nums hover:bg-[#20202A] active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70 transition-transform"
               >
                 +{amount}
               </button>
@@ -563,7 +730,7 @@ export function EveningOmadCard({
             </span>
           </div>
 
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-3 gap-1.5 min-[360px]:gap-2">
             {/* Lifted Toggle */}
             <button
               type="button"
@@ -574,7 +741,7 @@ export function EveningOmadCard({
                   activities: { ...prev.activities, lifted: !prev.activities.lifted },
                 }))
               }
-              className={`min-h-[60px] px-2 py-2 rounded-xl border flex flex-col items-center justify-center gap-1 transition active:scale-[0.97] ${
+              className={`min-h-[60px] min-w-0 px-1 min-[360px]:px-2 py-2 rounded-xl border flex flex-col items-center justify-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70 active:scale-[0.97] transition-transform ${
                 draft.activities.lifted
                   ? 'bg-teal-500/14 border-teal-500/50 text-teal-200'
                   : 'bg-[#16161C] border-[#252530] text-zinc-400 hover:bg-[#1C1C24] hover:text-zinc-200'
@@ -582,9 +749,9 @@ export function EveningOmadCard({
             >
               <div className="flex items-center gap-1">
                 <Dumbbell className="w-3.5 h-3.5 shrink-0" />
-                <span className="text-xs font-semibold">Lifted</span>
+                <span className="text-[11.5px] min-[360px]:text-xs font-semibold">Lifted</span>
               </div>
-              <span className="text-[11px] font-medium tabular-nums leading-none">
+              <span className="text-[10px] min-[360px]:text-[11px] font-medium tabular-nums leading-none">
                 {draft.activities.lifted ? `+${config.activities.liftedKcal}` : 'Off'}
               </span>
             </button>
@@ -592,8 +759,9 @@ export function EveningOmadCard({
             {/* Climbed Cycle */}
             <button
               type="button"
+              aria-label={`Climbed: ${climbSubLabel}. Tap to cycle Off, Light, Hard`}
               onClick={handleCycleClimb}
-              className={`min-h-[60px] px-2 py-2 rounded-xl border flex flex-col items-center justify-center gap-1 transition active:scale-[0.97] ${
+              className={`min-h-[60px] min-w-0 px-1 min-[360px]:px-2 py-2 rounded-xl border flex flex-col items-center justify-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70 active:scale-[0.97] transition-transform ${
                 draft.activities.climbed !== 'off'
                   ? 'bg-teal-500/14 border-teal-500/50 text-teal-200'
                   : 'bg-[#16161C] border-[#252530] text-zinc-400 hover:bg-[#1C1C24] hover:text-zinc-200'
@@ -601,9 +769,9 @@ export function EveningOmadCard({
             >
               <div className="flex items-center gap-1">
                 <Mountain className="w-3.5 h-3.5 shrink-0" />
-                <span className="text-xs font-semibold">Climbed</span>
+                <span className="text-[11.5px] min-[360px]:text-xs font-semibold">Climbed</span>
               </div>
-              <span className="text-[10.5px] font-medium tabular-nums leading-none whitespace-nowrap">
+              <span className="text-[9.5px] min-[360px]:text-[10.5px] font-medium tabular-nums leading-none whitespace-nowrap truncate max-w-full">
                 {climbSubLabel}
               </span>
               <div className="flex items-center gap-1 mt-0.5" aria-hidden="true">
@@ -621,8 +789,9 @@ export function EveningOmadCard({
             {/* Padel Cycle */}
             <button
               type="button"
+              aria-label={`Padel: ${padelSubLabel}. Tap to cycle Off, 1.5h, 2h, 3h`}
               onClick={handleCyclePadel}
-              className={`min-h-[60px] px-2 py-2 rounded-xl border flex flex-col items-center justify-center gap-1 transition active:scale-[0.97] ${
+              className={`min-h-[60px] min-w-0 px-1 min-[360px]:px-2 py-2 rounded-xl border flex flex-col items-center justify-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70 active:scale-[0.97] transition-transform ${
                 draft.activities.padel !== 'off'
                   ? 'bg-teal-500/14 border-teal-500/50 text-teal-200'
                   : 'bg-[#16161C] border-[#252530] text-zinc-400 hover:bg-[#1C1C24] hover:text-zinc-200'
@@ -630,9 +799,9 @@ export function EveningOmadCard({
             >
               <div className="flex items-center gap-1">
                 <Zap className="w-3.5 h-3.5 shrink-0" />
-                <span className="text-xs font-semibold">Padel</span>
+                <span className="text-[11.5px] min-[360px]:text-xs font-semibold">Padel</span>
               </div>
-              <span className="text-[10.5px] font-medium tabular-nums leading-none whitespace-nowrap">
+              <span className="text-[9.5px] min-[360px]:text-[10.5px] font-medium tabular-nums leading-none whitespace-nowrap truncate max-w-full">
                 {padelSubLabel}
               </span>
               <div className="flex items-center gap-1 mt-0.5" aria-hidden="true">
@@ -669,7 +838,11 @@ export function EveningOmadCard({
             </span>
           </div>
 
-          <div className="grid grid-cols-4 gap-1.5" role="radiogroup" aria-label="Non-Court Step Tier">
+          <div
+            className="grid grid-cols-4 gap-1 min-[360px]:gap-1.5"
+            role="radiogroup"
+            aria-label="Non-Court Step Tier"
+          >
             {STEP_TIERS.map((tier) => {
               const isSelected = draft.stepTier === tier.id;
               const adj = config.stepTiers[tier.id];
@@ -680,18 +853,20 @@ export function EveningOmadCard({
                   role="radio"
                   aria-checked={isSelected}
                   onClick={() => onChangeDraft((prev) => ({ ...prev, stepTier: tier.id }))}
-                  className={`min-h-[54px] px-1 py-1.5 rounded-xl border flex flex-col items-center justify-center gap-0.5 transition active:scale-[0.97] ${
+                  className={`min-h-[54px] min-w-0 px-0.5 min-[360px]:px-1 py-1.5 rounded-xl border flex flex-col items-center justify-center gap-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70 active:scale-[0.97] transition-transform ${
                     isSelected
                       ? 'bg-sky-500/14 border-sky-500/50 text-sky-200'
                       : 'bg-[#16161C] border-[#252530] text-zinc-400 hover:bg-[#1C1C24] hover:text-zinc-200'
                   }`}
                 >
-                  <span className="text-[11px] font-semibold leading-tight">{tier.label}</span>
-                  <span className="text-[10px] leading-tight text-zinc-500 tabular-nums">
+                  <span className="text-[10.5px] min-[360px]:text-[11px] font-semibold leading-tight truncate max-w-full">
+                    {tier.label}
+                  </span>
+                  <span className="text-[9.5px] min-[360px]:text-[10px] leading-tight text-zinc-500 tabular-nums">
                     {tier.approx}
                   </span>
                   <span
-                    className={`text-[10px] font-medium leading-tight tabular-nums ${
+                    className={`text-[9.5px] min-[360px]:text-[10px] font-medium leading-tight tabular-nums ${
                       isSelected
                         ? 'text-sky-300'
                         : adj > 0
@@ -713,7 +888,7 @@ export function EveningOmadCard({
           role="switch"
           aria-checked={draft.hitProtein}
           onClick={() => onChangeDraft((prev) => ({ ...prev, hitProtein: !prev.hitProtein }))}
-          className={`w-full min-h-[52px] px-3.5 py-2.5 rounded-xl border flex items-center justify-between gap-2.5 text-left transition active:scale-[0.99] ${
+          className={`w-full min-h-[52px] px-3 min-[360px]:px-3.5 py-2.5 rounded-xl border flex items-center justify-between gap-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70 active:scale-[0.97] transition-transform ${
             draft.hitProtein
               ? 'bg-emerald-500/12 border-emerald-500/45 text-emerald-100'
               : 'bg-[#16161C] border-[#252530] text-zinc-300 hover:bg-[#1C1C24]'
@@ -730,7 +905,7 @@ export function EveningOmadCard({
               <Check className="w-3.5 h-3.5 stroke-[2.5]" />
             </div>
             <div className="min-w-0">
-              <div className="text-xs font-semibold leading-tight">
+              <div className="text-xs font-semibold leading-tight truncate">
                 Hit {config.proteinTargetGrams}g+ Protein?
               </div>
               <div className="text-[11px] tabular-nums text-zinc-400 leading-tight mt-0.5">
@@ -747,7 +922,7 @@ export function EveningOmadCard({
           </div>
 
           <span
-            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold tabular-nums shrink-0 ${
+            className={`px-2 min-[360px]:px-2.5 py-1 rounded-lg text-[11px] font-semibold tabular-nums shrink-0 ${
               draft.hitProtein
                 ? 'bg-emerald-500/20 text-emerald-300'
                 : 'bg-zinc-800/80 text-zinc-400'
@@ -757,11 +932,11 @@ export function EveningOmadCard({
           </span>
         </button>
 
-        {/* 6. Close Day Primary CTA */}
+        {/* 6. Close Day / Close Yesterday Primary CTA */}
         <button
           type="submit"
           disabled={!canSubmit}
-          className={`w-full min-h-[50px] px-4 rounded-xl text-sm font-semibold tabular-nums transition ${ctaClass}`}
+          className={`w-full min-h-[50px] px-4 rounded-xl text-sm font-semibold tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70 transition-transform ${ctaClass}`}
         >
           {ctaLabel}
         </button>

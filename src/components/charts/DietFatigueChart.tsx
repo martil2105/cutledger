@@ -100,9 +100,9 @@ function FatigueTooltip({
   if (!pt) return null;
 
   return (
-    <div className="rounded-xl bg-[#0D0D12]/95 border border-[#2A2A35] px-3 py-2.5 shadow-2xl backdrop-blur-md text-xs min-w-[178px]">
+    <div className="rounded-xl bg-[#0D0D12]/95 border border-[#2A2A35] px-3 py-2.5 shadow-2xl backdrop-blur-md text-xs min-w-[144px] max-w-[220px]">
       <div className="flex items-center justify-between gap-2 mb-1.5 pb-1 border-b border-[#23232B]">
-        <span className="font-semibold text-zinc-100 tabular-nums">
+        <span className="font-semibold text-zinc-100 tabular-nums whitespace-nowrap">
           Day {pt.cutDay} · {formatShortDate(pt.date)}
         </span>
         {pt.refeedAdvisory && (
@@ -144,7 +144,17 @@ function FatigueTooltip({
 }
 
 export function DietFatigueChart({ summary, onLoadDemo }: DietFatigueChartProps): JSX.Element {
-  const { data, hasData, minDay, maxDay, xTicks, advisoryBands, highHungerBands } = useMemo(() => {
+  const {
+    data,
+    hasData,
+    hungerPointCount,
+    bioPointCount,
+    minDay,
+    maxDay,
+    xTicks,
+    advisoryBands,
+    highHungerBands,
+  } = useMemo(() => {
     const sorted = [...summary.days].sort((a, b) => a.cutDay - b.cutDay);
     const pts: FatigueChartPoint[] = sorted.map((d) => ({
       cutDay: d.cutDay,
@@ -156,9 +166,9 @@ export function DietFatigueChart({ summary, onLoadDemo }: DietFatigueChartProps)
       refeedAdvisory: d.refeedAdvisory,
     }));
 
-    const populated = pts.some(
-      (p) => p.rolling7dHunger !== null || p.rolling7dBiofeedback !== null
-    );
+    const hCount = pts.filter((p) => p.rolling7dHunger !== null).length;
+    const bCount = pts.filter((p) => p.rolling7dBiofeedback !== null).length;
+    const populated = hCount > 0 || bCount > 0;
 
     const advisoryDays = pts.filter((p) => p.refeedAdvisory).map((p) => p.cutDay);
     const highHungerOnlyDays = pts
@@ -171,6 +181,8 @@ export function DietFatigueChart({ summary, onLoadDemo }: DietFatigueChartProps)
     return {
       data: pts,
       hasData: populated,
+      hungerPointCount: hCount,
+      bioPointCount: bCount,
       minDay: firstDay,
       maxDay: lastDay,
       xTicks: buildDayTicks(firstDay, lastDay),
@@ -226,13 +238,13 @@ export function DietFatigueChart({ summary, onLoadDemo }: DietFatigueChartProps)
   return (
     <section
       aria-label="Diet Fatigue Radar Chart"
-      className="rounded-2xl bg-[#121216] border border-[#23232B] p-4 overflow-hidden"
+      className="rounded-2xl bg-[#121216] border border-[#23232B] p-4"
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
             <Flame className="w-4 h-4 text-amber-400 shrink-0" />
-            <h2 className="text-[15px] font-semibold tracking-tight text-zinc-100 truncate">
+            <h2 className="text-[14px] min-[360px]:text-[15px] font-semibold tracking-tight text-zinc-100">
               Diet Fatigue Radar
             </h2>
           </div>
@@ -240,13 +252,13 @@ export function DietFatigueChart({ summary, onLoadDemo }: DietFatigueChartProps)
         </div>
 
         {summary.refeedAdvisoryActive ? (
-          <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-rose-500/15 border border-rose-500/35 px-2.5 py-0.5 text-[11px] font-semibold text-rose-300">
-            <AlertTriangle className="w-3 h-3" />
+          <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-rose-500/15 border border-rose-500/35 px-2 py-0.5 min-[360px]:px-2.5 text-[10.5px] min-[360px]:text-[11px] font-semibold text-rose-300 whitespace-nowrap">
+            <AlertTriangle className="w-3 h-3 shrink-0" />
             Refeed Advisory
           </span>
         ) : latestAdvisoryBand ? (
-          <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-500/30 px-2.5 py-0.5 text-[11px] font-medium text-amber-300 tabular-nums">
-            <AlertTriangle className="w-3 h-3" />
+          <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 min-[360px]:px-2.5 text-[10.5px] min-[360px]:text-[11px] font-medium text-amber-300 tabular-nums whitespace-nowrap">
+            <AlertTriangle className="w-3 h-3 shrink-0" />
             Refeed {formatBand(latestAdvisoryBand)}
           </span>
         ) : null}
@@ -269,8 +281,8 @@ export function DietFatigueChart({ summary, onLoadDemo }: DietFatigueChartProps)
             <span className="font-semibold text-amber-100">
               Refeed Advisory ({formatBand(latestAdvisoryBand)}):
             </span>{' '}
-            Fatigue spiked before the refeed window and has since rebounded (7d Hunger{' '}
-            <span className="tabular-nums font-medium">{hungerText}</span> · Bio{' '}
+            Fatigue peaked during {formatBand(latestAdvisoryBand)} and has since recovered (7d
+            Hunger <span className="tabular-nums font-medium">{hungerText}</span> · Bio{' '}
             <span className="tabular-nums font-medium">{bioText}</span>).
           </div>
         </div>
@@ -307,7 +319,7 @@ export function DietFatigueChart({ summary, onLoadDemo }: DietFatigueChartProps)
             <button
               type="button"
               onClick={onLoadDemo}
-              className="mt-3 min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-[#2A2A35] px-4 py-2 text-xs font-medium text-zinc-200 transition active:scale-[0.98]"
+              className="mt-3 min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-[#2A2A35] px-4 py-2 text-xs font-medium text-zinc-200 active:scale-[0.97] transition-transform"
             >
               <Play className="w-3.5 h-3.5 text-amber-400" />
               Preview 21-Day Demo
@@ -340,6 +352,7 @@ export function DietFatigueChart({ summary, onLoadDemo }: DietFatigueChartProps)
                 tickLine={false}
               />
               <Tooltip
+                wrapperStyle={{ zIndex: 30, pointerEvents: 'none' }}
                 content={(props) => (
                   <FatigueTooltip
                     active={props.active}
@@ -378,6 +391,7 @@ export function DietFatigueChart({ summary, onLoadDemo }: DietFatigueChartProps)
                 />
               ))}
 
+              {/* Threshold labels placed outside the [2.6, 3.6] corridor */}
               <ReferenceLine
                 y={3.6}
                 stroke="#F59E0B"
@@ -385,10 +399,10 @@ export function DietFatigueChart({ summary, onLoadDemo }: DietFatigueChartProps)
                 strokeDasharray="3 3"
                 label={{
                   value: '3.6 Hunger',
-                  position: 'insideTopRight',
+                  position: 'insideBottomRight',
                   fill: '#F59E0B',
                   fontSize: 9,
-                  offset: 3,
+                  offset: 4,
                 }}
               />
               <ReferenceLine
@@ -398,10 +412,10 @@ export function DietFatigueChart({ summary, onLoadDemo }: DietFatigueChartProps)
                 strokeDasharray="3 3"
                 label={{
                   value: '2.6 Recovery',
-                  position: 'insideBottomRight',
+                  position: 'insideTopRight',
                   fill: '#10B981',
                   fontSize: 9,
-                  offset: 3,
+                  offset: 4,
                 }}
               />
 
@@ -412,7 +426,7 @@ export function DietFatigueChart({ summary, onLoadDemo }: DietFatigueChartProps)
                 stroke="#F59E0B"
                 strokeWidth={2.5}
                 dot={
-                  data.length <= 2
+                  hungerPointCount <= 2
                     ? { r: 3.5, fill: '#F59E0B', stroke: '#09090B', strokeWidth: 1.5 }
                     : false
                 }
@@ -428,7 +442,7 @@ export function DietFatigueChart({ summary, onLoadDemo }: DietFatigueChartProps)
                 stroke="#10B981"
                 strokeWidth={2.5}
                 dot={
-                  data.length <= 2
+                  bioPointCount <= 2
                     ? { r: 3.5, fill: '#10B981', stroke: '#09090B', strokeWidth: 1.5 }
                     : false
                 }

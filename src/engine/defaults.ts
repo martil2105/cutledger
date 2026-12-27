@@ -87,8 +87,8 @@ export function getPhaseForCutDay(
     return config.activePhaseMode;
   }
   const day = Math.max(1, cutDay);
-  const sprintEnd = Math.max(0, config.phases.sprintDays);
-  const refeedEnd = sprintEnd + Math.max(0, config.phases.refeedDays);
+  const sprintEnd = Math.floor(Math.max(0, config.phases.sprintDays));
+  const refeedEnd = sprintEnd + Math.floor(Math.max(0, config.phases.refeedDays));
   if (day <= sprintEnd) {
     return 'sprint';
   }
@@ -153,12 +153,13 @@ export function calculateLiveDayBudget(params: LiveDayBudgetParams): LiveDayBudg
   const estBurnAtTargetKcal = Math.round(nonTefBurnKcal + targetDinnerKcal * tefRate);
 
   const hasIntake = intakeKcal !== null && Number.isFinite(intakeKcal);
-  const estBurnAtIntakeKcal = hasIntake
-    ? Math.round(nonTefBurnKcal + intakeKcal * tefRate)
-    : estBurnAtTargetKcal;
-  const projectedDeficitKcal = hasIntake
-    ? Math.round(estBurnAtIntakeKcal - intakeKcal)
-    : null;
+  const safeIntake = hasIntake ? Math.max(0, intakeKcal) : null;
+  const estBurnAtIntakeKcal =
+    safeIntake !== null
+      ? Math.round(nonTefBurnKcal + safeIntake * tefRate)
+      : estBurnAtTargetKcal;
+  const projectedDeficitKcal =
+    safeIntake !== null ? Math.round(estBurnAtIntakeKcal - safeIntake) : null;
 
   return {
     nonTefBurnKcal,
