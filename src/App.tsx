@@ -1,3 +1,4 @@
+import { MotionConfig, motion } from 'framer-motion';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnalyticsTab } from './components/AnalyticsTab';
 import { BottomNav, type AppTab } from './components/BottomNav';
@@ -6,8 +7,7 @@ import { HistoryTab } from './components/HistoryTab';
 import { SetupTab } from './components/SetupTab';
 import { TodayTab } from './components/TodayTab';
 import { WhatIfModal } from './components/WhatIfModal';
-import { getPhaseForCutDay } from './engine/defaults';
-import { generate21DayDemoData } from './engine/demoData';
+import { computeMinBaseBurnKcal, getPhaseForCutDay } from './engine/defaults';
 import { computeCutSummary } from './engine/metrics';
 import {
   createFreshAppData,
@@ -26,6 +26,7 @@ import type {
   MorningLog,
   UserConfig,
 } from './types';
+import { useMotionPresets } from './ui/motion';
 import {
   addDays,
   daysBetween,
@@ -33,12 +34,14 @@ import {
   isLateNightWindow,
 } from './utils/dates';
 
-export function App() {
+function AppShell() {
+  const { reduced, smooth } = useMotionPresets();
   const [todayDate, setTodayDate] = useState<string>(() => getLocalDateKey());
   const [isLateNight, setIsLateNight] = useState<boolean>(() => isLateNightWindow());
   const [appData, setAppData] = useState<AppData>(() => loadAppData());
   const [activeTab, setActiveTab] = useState<AppTab>('today');
   const [editingDate, setEditingDate] = useState<string | null>(null);
+  const [sheetDate, setSheetDate] = useState<string>(() => getLocalDateKey());
   const [whatIfOpen, setWhatIfOpen] = useState<boolean>(false);
 
   // Fire-and-forget persistent storage request on mount
@@ -101,6 +104,11 @@ export function App() {
   const handleSelectTab = useCallback((tab: AppTab) => {
     setActiveTab(tab);
     window.scrollTo(0, 0);
+  }, []);
+
+  const handleOpenDayEditor = useCallback((date: string) => {
+    setSheetDate(date);
+    setEditingDate(date);
   }, []);
 
   const handleSaveMorning = useCallback(
@@ -206,20 +214,20 @@ export function App() {
     const adjustment = summary.recalibration.suggestedAdjustmentKcal;
     if (adjustment === null || adjustment === 0) return;
 
-    setAppData((prev) => ({
-      ...prev,
-      config: {
-        ...prev.config,
-        baseBurnKcal: Math.max(800, Math.round(prev.config.baseBurnKcal + adjustment)),
-      },
-    }));
+    setAppData((prev) => {
+      const minBase = computeMinBaseBurnKcal(prev.config);
+      return {
+        ...prev,
+        config: {
+          ...prev.config,
+          baseBurnKcal: Math.max(
+            minBase,
+            Math.round(prev.config.baseBurnKcal + adjustment)
+          ),
+        },
+      };
+    });
   }, [summary.recalibration.suggestedAdjustmentKcal]);
-
-  const handleLoadDemo = useCallback(() => {
-    setEditingDate(null);
-    setWhatIfOpen(false);
-    setAppData(generate21DayDemoData(todayDate));
-  }, [todayDate]);
 
   const handleResetFresh = useCallback(() => {
     setEditingDate(null);
@@ -228,9 +236,14 @@ export function App() {
   }, [todayDate]);
 
   const handleUpdateConfig = useCallback((nextConfig: UserConfig) => {
+    const minBase = computeMinBaseBurnKcal(nextConfig);
+    const clampedConfig: UserConfig =
+      nextConfig.baseBurnKcal < minBase
+        ? { ...nextConfig, baseBurnKcal: minBase }
+        : nextConfig;
     setAppData((prev) => ({
       ...prev,
-      config: nextConfig,
+      config: clampedConfig,
     }));
   }, []);
 
@@ -290,84 +303,91 @@ export function App() {
     []
   );
 
-  const editingEntry = editingDate ? appData.entries[editingDate] : undefined;
-  const editingMetrics = editingDate
-    ? summary.days.find((d) => d.date === editingDate)
-    : undefined;
-  const editingCutDay = editingDate
-    ? (editingMetrics?.cutDay ??
-      daysBetween(appData.config.startDate, editingDate) + 1)
-    : 1;
+  const activeSheetDate = editingDate ?? sheetDate;
+  const editingEntry = appData.entries[activeSheetDate];
+  const editingMetrics = summary.days.find((d) => d.date === activeSheetDate);
+  const editingCutDay =
+    editingMetrics?.cutDay ??
+    daysBetween(appData.config.startDate, activeSheetDate) + 1;
 
   const defaultModalWeightKg =
     summary.latestWeightKg ?? appData.config.startWeightKg;
 
   const hasAnalyticsAlert =
     summary.recalibration.shouldPrompt || summary.refeedAdvisoryActive;
-  const analyticsAlertTone = summary.refeedAdvisoryActive ? 'amber' : 'teal';
+  const analyticsAlertTone = summary.refeedAdvisoryActive ? 'ochre' : 'pine';
+  const isModalOpen = editingDate !== null || whatIfOpen;
 
   return (
-    <div className="min-h-[100dvh] bg-[#09090B] text-zinc-100">
-      <main className="max-w-md mx-auto min-h-[100dvh] px-4 safe-top safe-pb-nav">
-        {/* Keep TodayTab mounted via CSS hidden so in-progress PM drafts survive tab switches */}
-        <div className={activeTab === 'today' ? undefined : 'hidden'}>
-          <TodayTab
-            config={appData.config}
-            summary={summary}
-            todayEntry={todayEntry}
-            yesterdayEntry={yesterdayEntry}
-            isDemoData={Boolean(appData.isDemoData)}
-            isLateNight={isLateNight}
-            onSaveMorning={handleSaveMorning}
-            onSaveEvening={handleSaveEvening}
-            onSaveEveningForDate={handleSaveEveningForDate}
-            onEditDate={(date) => setEditingDate(date)}
-            onOpenWhatIf={() => setWhatIfOpen(true)}
-            onApplyRecalibration={handleApplyRecalibration}
-            onLoadDemo={handleLoadDemo}
-            onResetFresh={handleResetFresh}
-            onOpenAnalytics={() => handleSelectTab('analytics')}
-          />
-        </div>
+    <div className="min-h-[100dvh] bg-[#F6F5F1] text-[#1C1917]">
+      {/* 3D Spatial Push-Back Shell (overflow-x-clip keeps position:sticky headers working cleanly) */}
+      <motion.div
+        initial={false}
+        animate={
+          isModalOpen && !reduced
+            ? { scale: 0.96, opacity: 0.72, borderRadius: 28 }
+            : { scale: 1, opacity: 1, borderRadius: 0 }
+        }
+        transition={smooth}
+        style={{ transformOrigin: 'center top' }}
+        className="min-h-[100dvh] bg-[#F6F5F1] overflow-x-clip"
+      >
+        <main className="relative max-w-md mx-auto min-h-[100dvh] px-4 safe-top safe-pb-dock">
+          {/* Keep TodayTab mounted via CSS hidden so in-progress PM drafts survive tab switches */}
+          <div className={activeTab === 'today' ? undefined : 'hidden'}>
+            <TodayTab
+              config={appData.config}
+              summary={summary}
+              todayEntry={todayEntry}
+              yesterdayEntry={yesterdayEntry}
+              isLateNight={isLateNight}
+              onSaveMorning={handleSaveMorning}
+              onSaveEvening={handleSaveEvening}
+              onSaveEveningForDate={handleSaveEveningForDate}
+              onEditDate={handleOpenDayEditor}
+              onOpenWhatIf={() => setWhatIfOpen(true)}
+              onOpenSetup={() => handleSelectTab('setup')}
+              onApplyRecalibration={handleApplyRecalibration}
+              onOpenAnalytics={() => handleSelectTab('analytics')}
+            />
+          </div>
 
-        {/* Keep AnalyticsTab conditionally mounted so Recharts always measures visible width */}
-        {activeTab === 'analytics' && (
-          <AnalyticsTab
-            config={appData.config}
-            summary={summary}
-            onApplyRecalibration={handleApplyRecalibration}
-            onLoadDemo={handleLoadDemo}
-            onOpenWhatIf={() => setWhatIfOpen(true)}
-          />
-        )}
+          {/* Keep AnalyticsTab conditionally mounted so Recharts always measures visible width */}
+          {activeTab === 'analytics' && (
+            <AnalyticsTab
+              config={appData.config}
+              summary={summary}
+              onApplyRecalibration={handleApplyRecalibration}
+              onOpenWhatIf={() => setWhatIfOpen(true)}
+            />
+          )}
 
-        {activeTab === 'history' && (
-          <HistoryTab
-            config={appData.config}
-            summary={summary}
-            entries={appData.entries}
-            onSelectDay={(date) => setEditingDate(date)}
-            onLoadDemo={handleLoadDemo}
-          />
-        )}
+          {activeTab === 'history' && (
+            <HistoryTab
+              config={appData.config}
+              summary={summary}
+              entries={appData.entries}
+              onSelectDay={handleOpenDayEditor}
+            />
+          )}
 
-        {activeTab === 'setup' && (
-          <SetupTab
-            config={appData.config}
-            summary={summary}
-            isDemoData={Boolean(appData.isDemoData)}
-            lastBackupAt={appData.lastBackupAt}
-            backupOverdue={backupOverdue}
-            onUpdateConfig={handleUpdateConfig}
-            onLoadDemo={handleLoadDemo}
-            onResetFresh={handleResetFresh}
-            onExportJson={handleExportJson}
-            onImportJson={handleImportJson}
-            onMarkBackupCompleted={handleMarkBackupCompleted}
-          />
-        )}
-      </main>
+          {activeTab === 'setup' && (
+            <SetupTab
+              config={appData.config}
+              summary={summary}
+              lastBackupAt={appData.lastBackupAt}
+              backupOverdue={backupOverdue}
+              onUpdateConfig={handleUpdateConfig}
+              onResetFresh={handleResetFresh}
+              onExportJson={handleExportJson}
+              onImportJson={handleImportJson}
+              onMarkBackupCompleted={handleMarkBackupCompleted}
+            />
+          )}
+        </main>
+      </motion.div>
 
+      {/* Siblings OUTSIDE scaled shell so position:fixed never traps inside transform */}
       <BottomNav
         activeTab={activeTab}
         onSelectTab={handleSelectTab}
@@ -376,20 +396,18 @@ export function App() {
         setupBadge={backupOverdue}
       />
 
-      {editingDate && (
-        <DayEditModal
-          key={editingDate}
-          date={editingDate}
-          cutDay={editingCutDay}
-          entry={editingEntry}
-          dayMetrics={editingMetrics}
-          defaultWeightKg={defaultModalWeightKg}
-          config={appData.config}
-          onSave={handleSaveDayEntry}
-          onDelete={handleDeleteDayEntry}
-          onClose={() => setEditingDate(null)}
-        />
-      )}
+      <DayEditModal
+        isOpen={editingDate !== null}
+        date={activeSheetDate}
+        cutDay={editingCutDay}
+        entry={editingEntry}
+        dayMetrics={editingMetrics}
+        defaultWeightKg={defaultModalWeightKg}
+        config={appData.config}
+        onSave={handleSaveDayEntry}
+        onDelete={handleDeleteDayEntry}
+        onClose={() => setEditingDate(null)}
+      />
 
       <WhatIfModal
         isOpen={whatIfOpen}
@@ -398,6 +416,14 @@ export function App() {
         onClose={() => setWhatIfOpen(false)}
       />
     </div>
+  );
+}
+
+export function App() {
+  return (
+    <MotionConfig reducedMotion="user">
+      <AppShell />
+    </MotionConfig>
   );
 }
 

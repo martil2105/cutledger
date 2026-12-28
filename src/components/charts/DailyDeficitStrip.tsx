@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { JSX } from 'react';
+import { motion } from 'framer-motion';
 import {
   Bar,
   BarChart,
@@ -11,13 +12,14 @@ import {
   YAxis,
 } from 'recharts';
 import type { BarShapeProps } from 'recharts';
-import { BarChart3, Play } from 'lucide-react';
+import { BarChart3 } from 'lucide-react';
 import type { CutPhase, CutSummary } from '../../types';
 import { formatShortDate } from '../../utils/dates';
+import { AnimatedNumber } from '../../ui/AnimatedNumber';
+import { CARD_REVEAL_VIEWPORT, useMotionPresets } from '../../ui/motion';
 
 export interface DailyDeficitStripProps {
   summary: CutSummary;
-  onLoadDemo?: () => void;
 }
 
 interface DailyBarPoint {
@@ -42,50 +44,57 @@ interface TooltipPayloadItem {
 const DEFAULT_WINDOW_DAYS = 30;
 const SCROLL_COL_WIDTH_PX = 14;
 
+const formatAvgDeficitSigned = (v: number): string => {
+  const rounded = Math.round(v);
+  if (rounded < 0) return `+${Math.abs(rounded).toLocaleString()}`;
+  if (rounded === 0) return '0';
+  return `-${rounded.toLocaleString()}`;
+};
+
 function classifyDeficit(
   deficitKcal: number,
   phase: CutPhase
 ): { color: string; category: 'deficit' | 'refeed' | 'surplus' } {
   if (deficitKcal < -100 || (deficitKcal < 0 && phase !== 'refeed')) {
-    return { color: '#F43F5E', category: 'surplus' };
+    return { color: '#A85549', category: 'surplus' };
   }
   if (phase === 'refeed' || deficitKcal < 150) {
-    return { color: '#F59E0B', category: 'refeed' };
+    return { color: '#C69C6D', category: 'refeed' };
   }
-  return { color: '#14B8A6', category: 'deficit' };
+  return { color: '#3F6A58', category: 'deficit' };
 }
 
 function getBioDotColor(score: number | null): string {
   switch (score) {
     case 5:
-      return '#10B981';
+      return '#3F6A58';
     case 4:
-      return '#14B8A6';
+      return '#7E9F8F';
     case 3:
-      return '#71717A';
+      return '#B8B2A7';
     case 2:
-      return '#F59E0B';
+      return '#C08A52';
     case 1:
-      return '#F43F5E';
+      return '#A85549';
     default:
-      return '#27272A';
+      return '#E5E0D7';
   }
 }
 
 function getHungerDotColor(score: number | null): string {
   switch (score) {
     case 1:
-      return '#10B981';
+      return '#3F6A58';
     case 2:
-      return '#14B8A6';
+      return '#7E9F8F';
     case 3:
-      return '#71717A';
+      return '#B8B2A7';
     case 4:
-      return '#F59E0B';
+      return '#C08A52';
     case 5:
-      return '#F43F5E';
+      return '#A85549';
     default:
-      return '#27272A';
+      return '#E5E0D7';
   }
 }
 
@@ -117,11 +126,11 @@ function renderDeficitBar(props: BarShapeProps): JSX.Element {
   const rawW = Number(props.width ?? 0);
   const rawH = Number(props.height ?? 0);
   const payload = props.payload as DailyBarPoint | undefined;
-  const fill = payload?.barColor ?? '#14B8A6';
+  const fill = payload?.barColor ?? '#3F6A58';
 
   const rectW = Math.max(2, Math.abs(rawW));
   const absH = Math.abs(rawH);
-  const rx = Math.min(3, rectW / 2);
+  const rx = Math.min(3.5, rectW / 2);
 
   // Near-zero maintenance/refeed bar: render a crisp 3px pill centered on zero line
   if (absH < 3) {
@@ -167,10 +176,10 @@ function DeficitTooltip({
   const isRefeed = pt.category === 'refeed';
 
   const balanceColor = isSurplus
-    ? 'text-rose-300'
+    ? 'text-[#96463B]'
     : isRefeed
-      ? 'text-amber-300'
-      : 'text-teal-300';
+      ? 'text-[#8F6334]'
+      : 'text-[#2F5445]';
 
   const balanceLabel = isSurplus
     ? 'Surplus'
@@ -192,53 +201,54 @@ function DeficitTooltip({
     pt.phase === 'sprint' ? 'Sprint' : pt.phase === 'refeed' ? 'Refeed' : 'Moderate';
 
   return (
-    <div className="rounded-xl bg-[#0D0D12]/95 border border-[#2A2A35] px-3 py-2.5 shadow-2xl backdrop-blur-md text-xs min-w-[144px] max-w-[220px]">
-      <div className="flex items-center justify-between gap-2 mb-1.5 pb-1 border-b border-[#23232B]">
-        <span className="font-semibold text-zinc-100 tabular-nums whitespace-nowrap">
+    <div className="revolut-tooltip px-3 py-2.5 text-xs min-w-[144px] max-w-[220px]">
+      <div className="flex items-center justify-between gap-2 mb-1.5 pb-1 border-b border-[#1C1917]/[0.08]">
+        <span className="font-semibold text-[#1C1917] tabular-nums whitespace-nowrap">
           Day {pt.cutDay} · {formatShortDate(pt.date)}
         </span>
-        <span className="text-[10px] uppercase tracking-wider text-zinc-400">{phaseText}</span>
+        <span className="text-[10px] uppercase tracking-wider text-[#78716C]">{phaseText}</span>
       </div>
       <div className="space-y-1 tabular-nums">
         <div className="flex items-center justify-between gap-3">
-          <span className="text-zinc-400">{balanceLabel}</span>
+          <span className="text-[#78716C]">{balanceLabel}</span>
           <span className={`font-semibold whitespace-nowrap ${balanceColor}`}>{balanceValue}</span>
         </div>
         {pt.estBurnKcal !== null && pt.intakeKcal !== null && (
-          <div className="flex items-center justify-between gap-3 text-[11px] text-zinc-400">
+          <div className="flex items-center justify-between gap-3 text-[11px] text-[#78716C]">
             <span>Burn / Intake</span>
-            <span className="text-zinc-300">
+            <span className="text-[#57534E]">
               {Math.round(pt.estBurnKcal).toLocaleString()} /{' '}
               {Math.round(pt.intakeKcal).toLocaleString()}
             </span>
           </div>
         )}
-        <div className="flex items-center justify-between gap-3 pt-1 mt-1 border-t border-[#23232B]">
-          <span className="flex items-center gap-1.5 text-zinc-300">
+        <div className="flex items-center justify-between gap-3 pt-1 mt-1 border-t border-[#1C1917]/[0.08]">
+          <span className="flex items-center gap-1.5 text-[#57534E]">
             <span
               className="w-2 h-2 rounded-full"
               style={{ backgroundColor: getBioDotColor(pt.biofeedback) }}
             />
             Biofeedback
           </span>
-          <span className="text-zinc-200">{pt.biofeedback ?? '—'} / 5</span>
+          <span className="text-[#1C1917] font-medium">{pt.biofeedback ?? '—'} / 5</span>
         </div>
         <div className="flex items-center justify-between gap-3">
-          <span className="flex items-center gap-1.5 text-zinc-300">
+          <span className="flex items-center gap-1.5 text-[#57534E]">
             <span
               className="w-2 h-2 rounded-full"
               style={{ backgroundColor: getHungerDotColor(pt.preMealHunger) }}
             />
             Pre-Meal Hunger
           </span>
-          <span className="text-zinc-200">{pt.preMealHunger ?? '—'} / 5</span>
+          <span className="text-[#1C1917] font-medium">{pt.preMealHunger ?? '—'} / 5</span>
         </div>
       </div>
     </div>
   );
 }
 
-export function DailyDeficitStrip({ summary, onLoadDemo }: DailyDeficitStripProps): JSX.Element {
+export function DailyDeficitStrip({ summary }: DailyDeficitStripProps): JSX.Element {
+  const { snappy, smooth, tap, cardInitial, cardWhileInView } = useMotionPresets();
   const [showAllDays, setShowAllDays] = useState(false);
 
   const allClosedPoints = useMemo<DailyBarPoint[]>(() => {
@@ -341,20 +351,20 @@ export function DailyDeficitStrip({ summary, onLoadDemo }: DailyDeficitStripProp
         ? 'w-2 h-2'
         : 'w-1.5 h-1.5';
 
+  const roundedAvg = avgDeficit !== null ? Math.round(avgDeficit) : null;
+  const avgHeadlineColor =
+    roundedAvg === null
+      ? 'text-[#78716C]'
+      : roundedAvg < 0
+        ? 'text-[#96463B]'
+        : roundedAvg === 0
+          ? 'text-[#8F6334]'
+          : 'text-[#1C1917]';
+
   const takeaway = useMemo(() => {
     if (allClosedPoints.length === 0 || avgDeficit === null) {
-      return 'Close Day 1 tonight to chart daily calorie deficits aligned with biofeedback & hunger';
+      return 'Close Day 1 tonight to chart daily deficits aligned with biofeedback & hunger';
     }
-    const roundedAvg = Math.round(avgDeficit);
-    const avgColor =
-      roundedAvg < 0 ? 'text-rose-400' : roundedAvg === 0 ? 'text-amber-400' : 'text-teal-400';
-    const avgFormatted =
-      roundedAvg < 0
-        ? `+${Math.abs(roundedAvg).toLocaleString()} kcal/d`
-        : roundedAvg === 0
-          ? '0 kcal/d'
-          : `-${roundedAvg.toLocaleString()} kcal/d`;
-
     const rolling7d = summary.rolling7dDeficitKcal;
     const rollingRounded = rolling7d !== null ? Math.round(rolling7d) : null;
     const rollingFormatted =
@@ -368,13 +378,14 @@ export function DailyDeficitStrip({ summary, onLoadDemo }: DailyDeficitStripProp
 
     return (
       <>
-        Avg <span className={`${avgColor} font-medium tabular-nums`}>{avgFormatted}</span> across{' '}
-        <span className="text-zinc-100 font-medium tabular-nums">{allClosedPoints.length}</span>{' '}
+        Across{' '}
+        <span className="text-[#1C1917] font-medium tabular-nums">{allClosedPoints.length}</span>{' '}
         closed day{allClosedPoints.length === 1 ? '' : 's'}
         {rollingFormatted !== null && (
           <>
             {' '}
-            · 7d <span className="text-zinc-200 font-medium tabular-nums">{rollingFormatted}</span>
+            · 7d avg{' '}
+            <span className="text-[#1C1917] font-medium tabular-nums">{rollingFormatted}</span>
           </>
         )}
       </>
@@ -394,13 +405,17 @@ export function DailyDeficitStrip({ summary, onLoadDemo }: DailyDeficitStripProp
             margin={{ top: 8, right: 8, left: 0, bottom: 2 }}
             barCategoryGap="18%"
           >
-            <CartesianGrid stroke="#1E1E26" strokeDasharray="3 3" vertical={false} />
+            <CartesianGrid
+              stroke="rgba(28, 25, 23, 0.07)"
+              strokeDasharray="3 3"
+              vertical={false}
+            />
             <XAxis dataKey="label" hide />
             <YAxis
               domain={yDomain}
               width={42}
               tickFormatter={formatKcalTick}
-              tick={{ fill: '#71717A', fontSize: 10 }}
+              tick={{ fill: '#78716C', fontSize: 10 }}
               axisLine={false}
               tickLine={false}
             />
@@ -412,9 +427,9 @@ export function DailyDeficitStrip({ summary, onLoadDemo }: DailyDeficitStripProp
                   payload={props.payload as ReadonlyArray<TooltipPayloadItem>}
                 />
               )}
-              cursor={{ fill: '#27272A', fillOpacity: 0.35 }}
+              cursor={{ fill: 'rgba(28, 25, 23, 0.05)' }}
             />
-            <ReferenceLine y={0} stroke="#3F3F46" strokeWidth={1} />
+            <ReferenceLine y={0} stroke="rgba(28, 25, 23, 0.18)" strokeWidth={1} />
             <Bar
               dataKey="deficitKcal"
               maxBarSize={24}
@@ -426,10 +441,10 @@ export function DailyDeficitStrip({ summary, onLoadDemo }: DailyDeficitStripProp
       </div>
 
       {/* Aligned Biofeedback & Pre-Meal Hunger Dot Strip */}
-      <div className="mt-1 pt-2 border-t border-[#23232B]/80 space-y-1.5">
+      <div className="mt-1 pt-2 border-t border-[#1C1917]/[0.07] space-y-1.5">
         {/* Biofeedback Row */}
         <div className="flex items-center pr-[8px]">
-          <span className="w-[42px] shrink-0 pr-2 text-right text-[10px] font-medium text-zinc-400 tracking-wide">
+          <span className="w-[42px] shrink-0 pr-2 text-right text-[10px] font-medium text-[#78716C] tracking-wide">
             Bio
           </span>
           <div
@@ -457,7 +472,7 @@ export function DailyDeficitStrip({ summary, onLoadDemo }: DailyDeficitStripProp
 
         {/* Pre-Meal Hunger Row */}
         <div className="flex items-center pr-[8px]">
-          <span className="w-[42px] shrink-0 pr-2 text-right text-[10px] font-medium text-zinc-400 tracking-wide">
+          <span className="w-[42px] shrink-0 pr-2 text-right text-[10px] font-medium text-[#78716C] tracking-wide">
             Hng
           </span>
           <div
@@ -508,7 +523,7 @@ export function DailyDeficitStrip({ summary, onLoadDemo }: DailyDeficitStripProp
                 <div key={`tick-${pt.cutDay}`} className="relative h-full">
                   {labelIndices.has(idx) && (
                     <span
-                      className={`absolute top-0 text-[10px] text-zinc-500 tabular-nums whitespace-nowrap ${alignClass}`}
+                      className={`absolute top-0 text-[10px] text-[#78716C] tabular-nums whitespace-nowrap ${alignClass}`}
                     >
                       {pt.label}
                     </span>
@@ -523,92 +538,103 @@ export function DailyDeficitStrip({ summary, onLoadDemo }: DailyDeficitStripProp
   );
 
   return (
-    <section
+    <motion.section
+      initial={cardInitial}
+      whileInView={cardWhileInView}
+      viewport={CARD_REVEAL_VIEWPORT}
+      transition={smooth}
       aria-label="Daily Deficit and Biofeedback Strip"
-      className="rounded-2xl bg-[#121216] border border-[#23232B] p-4"
+      className="revolut-card p-4 min-[360px]:p-5"
     >
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <div className="flex items-center gap-1.5">
-            <BarChart3 className="w-4 h-4 text-teal-400 shrink-0" />
-            <h2 className="text-[14px] min-[360px]:text-[15px] font-semibold tracking-tight text-zinc-100">
-              Deficit &amp; Biofeedback
-            </h2>
-          </div>
-          <p className="text-[13px] leading-snug text-zinc-400 mt-1">{takeaway}</p>
+      {/* Headline KPI Header */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <BarChart3 className="w-3.5 h-3.5 text-[#3F6A58] shrink-0" />
+          <h2 className="text-[13px] font-medium text-[#57534E] truncate">
+            Deficit &amp; Biofeedback
+          </h2>
         </div>
+
         {summary.proteinHitRatePct !== null && (
-          <span className="shrink-0 rounded-full bg-zinc-900 border border-[#23232B] px-2 py-0.5 min-[360px]:px-2.5 text-[10.5px] min-[360px]:text-[11px] font-medium text-zinc-300 tabular-nums whitespace-nowrap">
+          <span className="shrink-0 rounded-full bg-[#1C1917]/[0.05] border border-[#1C1917]/[0.09] px-2.5 py-0.5 text-[11px] font-semibold text-[#57534E] tabular-nums whitespace-nowrap">
             {Math.round(summary.proteinHitRatePct)}% protein
           </span>
         )}
       </div>
 
+      <div className="mt-1.5 flex items-baseline gap-1.5 tabular-nums">
+        <span
+          className={`text-[24px] leading-tight font-bold tracking-[-0.02em] ${avgHeadlineColor}`}
+        >
+          {avgDeficit !== null ? (
+            <AnimatedNumber value={avgDeficit} format={formatAvgDeficitSigned} />
+          ) : (
+            '—'
+          )}
+        </span>
+        <span className="text-xs font-medium text-[#78716C]">kcal/d avg</span>
+      </div>
+      <p className="text-[12.5px] leading-snug text-[#57534E] mt-1">{takeaway}</p>
+
       {/* Inline Legend + Optional 30d/All Window Toggle */}
-      <div className="flex flex-wrap items-center justify-between gap-2 mt-3 mb-2">
-        <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[11px] text-zinc-400">
+      <div className="flex flex-wrap items-center justify-between gap-2 mt-3.5 mb-2">
+        <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[11px] text-[#78716C]">
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-sm bg-[#14B8A6]" />
+            <span className="w-2.5 h-2.5 rounded-sm bg-[#3F6A58]" />
             Deficit
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-sm bg-[#F59E0B]" />
+            <span className="w-2.5 h-2.5 rounded-sm bg-[#C69C6D]" />
             Refeed / Maint
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-sm bg-[#F43F5E]" />
+            <span className="w-2.5 h-2.5 rounded-sm bg-[#A85549]" />
             Surplus
           </span>
         </div>
 
         {hasWindowToggle && (
           <div
-            className="inline-flex items-center rounded-xl bg-[#0D0D11] border border-[#23232B] p-0.5"
+            className="inline-flex items-center rounded-full bg-[#E8E4DC]/80 border border-[#1C1917]/[0.07] p-0.5"
             role="group"
             aria-label="Daily deficit window"
           >
-            <button
+            <motion.button
               type="button"
               onClick={() => setShowAllDays(false)}
-              className={`min-h-[44px] px-2.5 rounded-lg text-[11px] font-medium tabular-nums active:scale-[0.97] transition-transform ${
+              whileTap={tap}
+              transition={snappy}
+              className={`min-h-[44px] px-3 rounded-full text-[11px] font-medium tabular-nums transition-colors ${
                 !showAllDays
-                  ? 'bg-zinc-800 text-zinc-100'
-                  : 'text-zinc-400 hover:text-zinc-200'
+                  ? 'bg-white text-[#1C1917] shadow-sm'
+                  : 'text-[#57534E] hover:text-[#1C1917]'
               }`}
             >
               Last {DEFAULT_WINDOW_DAYS}d
-            </button>
-            <button
+            </motion.button>
+            <motion.button
               type="button"
               onClick={() => setShowAllDays(true)}
-              className={`min-h-[44px] px-2.5 rounded-lg text-[11px] font-medium tabular-nums active:scale-[0.97] transition-transform ${
+              whileTap={tap}
+              transition={snappy}
+              className={`min-h-[44px] px-3 rounded-full text-[11px] font-medium tabular-nums transition-colors ${
                 showAllDays
-                  ? 'bg-zinc-800 text-zinc-100'
-                  : 'text-zinc-400 hover:text-zinc-200'
+                  ? 'bg-white text-[#1C1917] shadow-sm'
+                  : 'text-[#57534E] hover:text-[#1C1917]'
               }`}
             >
               All ({allClosedPoints.length})
-            </button>
+            </motion.button>
           </div>
         )}
       </div>
 
       {data.length === 0 ? (
-        <div className="h-[175px] rounded-xl bg-[#0D0D11] border border-dashed border-[#23232B] flex flex-col items-center justify-center px-4 text-center">
-          <p className="text-xs text-zinc-400 max-w-[255px] leading-relaxed">
+        <div className="h-[155px] revolut-tile flex items-center justify-center px-5 text-center">
+          <p className="text-xs text-[#57534E] max-w-[255px] leading-relaxed">
             No closed days yet. Daily deficit bars and aligned Bio/Hunger dots appear once you close
             your first evening OMAD log.
           </p>
-          {onLoadDemo && (
-            <button
-              type="button"
-              onClick={onLoadDemo}
-              className="mt-3 min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-[#2A2A35] px-4 py-2 text-xs font-medium text-zinc-200 active:scale-[0.97] transition-transform"
-            >
-              <Play className="w-3.5 h-3.5 text-teal-400" />
-              Preview 21-Day Demo
-            </button>
-          )}
         </div>
       ) : (
         <div>
@@ -619,23 +645,23 @@ export function DailyDeficitStrip({ summary, onLoadDemo }: DailyDeficitStripProp
           )}
 
           {/* Compact Score Scale Key */}
-          <div className="flex items-center justify-between pt-2 text-[10px] text-zinc-500">
+          <div className="flex items-center justify-between pt-2 text-[10px] text-[#78716C]">
             <span>
               Bio 5→1 · Hng 1→5
               {isScrollMode ? ' · Swipe horizontally' : ''}
             </span>
             <span className="inline-flex items-center gap-1">
               <span>Good</span>
-              <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
-              <span className="w-1.5 h-1.5 rounded-full bg-[#14B8A6]" />
-              <span className="w-1.5 h-1.5 rounded-full bg-[#71717A]" />
-              <span className="w-1.5 h-1.5 rounded-full bg-[#F59E0B]" />
-              <span className="w-1.5 h-1.5 rounded-full bg-[#F43F5E]" />
+              <span className="w-1.5 h-1.5 rounded-full bg-[#3F6A58]" />
+              <span className="w-1.5 h-1.5 rounded-full bg-[#7E9F8F]" />
+              <span className="w-1.5 h-1.5 rounded-full bg-[#B8B2A7]" />
+              <span className="w-1.5 h-1.5 rounded-full bg-[#C08A52]" />
+              <span className="w-1.5 h-1.5 rounded-full bg-[#A85549]" />
               <span>Strained</span>
             </span>
           </div>
         </div>
       )}
-    </section>
+    </motion.section>
   );
 }

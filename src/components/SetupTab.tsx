@@ -1,3 +1,4 @@
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
   Calculator,
@@ -7,26 +8,25 @@ import {
   RotateCcw,
   Share,
   ShieldCheck,
-  Sparkles,
   Upload,
   X,
 } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import {
   calculateSuggestedStartingDebt,
+  computeMinBaseBurnKcal,
   getPhaseForCutDay,
 } from '../engine/defaults';
 import type { ActivePhaseMode, CutSummary, UserConfig } from '../types';
+import { CARD_REVEAL_VIEWPORT, useMotionPresets } from '../ui/motion';
 import { daysBetween, getLocalDateKey } from '../utils/dates';
 
 export interface SetupTabProps {
   config: UserConfig;
   summary: CutSummary;
-  isDemoData: boolean;
   lastBackupAt?: string;
   backupOverdue: boolean;
   onUpdateConfig: (nextConfig: UserConfig) => void;
-  onLoadDemo: () => void;
   onResetFresh: () => void;
   onExportJson: () => string;
   onImportJson: (raw: string) => { ok: boolean; message: string };
@@ -41,6 +41,7 @@ interface NumericFieldProps {
   allowNegative?: boolean;
   min?: number;
   max?: number;
+  belowMinHint?: string;
   helper?: string;
   onCommit: (nextValue: number) => void;
 }
@@ -75,6 +76,7 @@ function NumericField({
   allowNegative = false,
   min,
   max,
+  belowMinHint,
   helper,
   onCommit,
 }: NumericFieldProps) {
@@ -163,16 +165,16 @@ function NumericField({
 
   const borderClass =
     draftState === 'invalid'
-      ? 'border-rose-500/70 focus:border-rose-400 focus:ring-rose-500/20'
+      ? 'border-[#A85549] focus:border-[#A85549] focus:ring-[#A85549]/20'
       : draftState === 'out-of-range'
-        ? 'border-amber-400/70 focus:border-amber-400 focus:ring-amber-500/20'
-        : 'border-[#262630] focus:border-teal-400/70 focus:ring-teal-500/20';
+        ? 'border-[#B07D48] focus:border-[#B07D48] focus:ring-[#B07D48]/20'
+        : 'border-[#1C1917]/[0.10] focus:border-[#3F6A58] focus:ring-[#3F6A58]/20';
 
   return (
     <div className="min-w-0 space-y-1">
       <label
         htmlFor={inputId}
-        className="block text-[11px] font-medium text-zinc-400 truncate"
+        className="block text-[11px] font-medium text-[#57534E] truncate"
       >
         {label}
       </label>
@@ -185,22 +187,26 @@ function NumericField({
           onFocus={() => setFocused(true)}
           onChange={(e) => handleChange(e.target.value)}
           onBlur={handleBlur}
-          className={`h-11 w-full min-w-0 rounded-xl bg-[#0D0D11] border px-2 min-[360px]:px-2.5 text-base font-semibold text-zinc-100 tabular-nums focus:outline-none focus:ring-2 ${borderClass} ${unitPadClass}`}
+          className={`h-11 w-full min-w-0 rounded-[16px] bg-white/80 border px-2.5 text-base font-semibold text-[#1C1917] tabular-nums focus:outline-none focus:ring-2 ${borderClass} ${unitPadClass}`}
         />
         {unit && (
-          <span className="pointer-events-none absolute right-2 min-[360px]:right-2.5 text-[10px] min-[360px]:text-[11px] font-medium text-zinc-500">
+          <span className="pointer-events-none absolute right-2 min-[360px]:right-2.5 text-[10px] min-[360px]:text-[11px] font-medium text-[#78716C]">
             {unit}
           </span>
         )}
       </div>
       {draftState === 'out-of-range' && min !== undefined && max !== undefined ? (
-        <p className="text-[10px] text-amber-400 leading-snug tabular-nums">
-          Range {min.toLocaleString()}–{max.toLocaleString()}
+        <p className="text-[10px] text-[#8F6334] font-medium leading-snug tabular-nums">
+          {Number.isFinite(parsedDraft) && parsedDraft < min && belowMinHint
+            ? belowMinHint
+            : `Range ${min.toLocaleString()}–${max.toLocaleString()}`}
         </p>
       ) : draftState === 'invalid' ? (
-        <p className="text-[10px] text-rose-400 leading-snug">Invalid number</p>
+        <p className="text-[10px] text-[#96463B] font-medium leading-snug">
+          Invalid number
+        </p>
       ) : helper ? (
-        <p className="text-[10px] text-zinc-500 leading-snug">{helper}</p>
+        <p className="text-[10px] text-[#78716C] leading-snug">{helper}</p>
       ) : null}
     </div>
   );
@@ -241,16 +247,15 @@ async function copyTextWithFallback(text: string): Promise<boolean> {
 export function SetupTab({
   config,
   summary,
-  isDemoData,
   lastBackupAt,
   backupOverdue,
   onUpdateConfig,
-  onLoadDemo,
   onResetFresh,
   onExportJson,
   onImportJson,
   onMarkBackupCompleted,
 }: SetupTabProps) {
+  const { snappy, smooth, tap, cardInitial, cardWhileInView } = useMotionPresets();
   const [confirmWipe, setConfirmWipe] = useState(false);
   const [showPasteImport, setShowPasteImport] = useState(false);
   const [pasteJson, setPasteJson] = useState('');
@@ -286,6 +291,8 @@ export function SetupTab({
   const debtDiffers =
     Math.abs(config.startingCalorieDebtKcal - suggested.startingDebtKcal) >= 10;
 
+  const minBaseBurnKcal = computeMinBaseBurnKcal(config);
+
   const backupFreshness = formatBackupFreshness(lastBackupAt, summary.todayDate);
 
   const updateField = <K extends keyof UserConfig>(
@@ -319,11 +326,9 @@ export function SetupTab({
           return;
         }
       } catch (err) {
-        // User dismissed iOS share sheet — do not mark backup completed or show error
         if (err instanceof DOMException && err.name === 'AbortError') {
           return;
         }
-        // Fall through to blob download fallback
       }
     }
 
@@ -337,7 +342,6 @@ export function SetupTab({
       document.body.appendChild(anchor);
       anchor.click();
       document.body.removeChild(anchor);
-      // Defer revoke so WebKit finishes reading the Blob URL
       window.setTimeout(() => URL.revokeObjectURL(url), 1500);
       downloaded = true;
     } catch {
@@ -425,32 +429,38 @@ export function SetupTab({
   return (
     <div className="w-full pb-4 space-y-4">
       {/* Frosted-glass sticky top header */}
-      <header className="sticky top-0 z-20 -mx-4 px-4 py-2.5 backdrop-blur-md bg-[#09090B]/80 border-b border-[#23232B]/60 flex items-center justify-between gap-3">
+      <header className="sticky top-0 z-20 -mx-4 px-4 py-2.5 backdrop-blur-xl bg-[#F6F5F1]/82 border-b border-[#1C1917]/[0.07] flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-xl font-semibold tracking-tight text-zinc-100 leading-tight">
+          <h1 className="text-xl font-bold tracking-tight text-[#1C1917] leading-tight">
             Setup
           </h1>
-          <p className="text-xs text-zinc-400 mt-0.5 truncate">
+          <p className="text-xs text-[#78716C] mt-0.5 truncate">
             Targets, phases &amp; backups
           </p>
         </div>
-        <span className="shrink-0 text-[11px] font-medium text-emerald-400/90 bg-emerald-500/10 border border-emerald-500/20 rounded-full px-2.5 py-1">
+        <span className="shrink-0 text-[11px] font-semibold text-[#2F5445] bg-[#3F6A58]/[0.10] border border-[#3F6A58]/25 rounded-full px-3 py-1">
           Auto-saved
         </span>
       </header>
 
       {/* 1. BASELINE & TARGETS */}
-      <section className="card-surface rounded-2xl p-3.5 min-[360px]:p-4 space-y-3.5">
+      <motion.section
+        initial={cardInitial}
+        whileInView={cardWhileInView}
+        viewport={CARD_REVEAL_VIEWPORT}
+        transition={smooth}
+        className="revolut-card p-4 min-[360px]:p-5 space-y-4"
+      >
         <div>
-          <h2 className="text-sm font-semibold text-zinc-100">
+          <h2 className="text-[15px] font-semibold tracking-tight text-[#1C1917]">
             Baseline &amp; Targets
           </h2>
-          <p className="text-[11px] text-zinc-400 mt-0.5">
+          <p className="text-xs text-[#78716C] mt-0.5">
             Calorie debt anchors your lean mass and body-fat burndown curve
           </p>
         </div>
 
-        <div className="grid grid-cols-3 gap-1.5 min-[360px]:gap-2">
+        <div className="grid grid-cols-3 gap-2">
           <NumericField
             label="Start Weight"
             value={config.startWeightKg}
@@ -480,7 +490,7 @@ export function SetupTab({
           />
         </div>
 
-        <div className="space-y-2">
+        <div className="space-y-2.5">
           <NumericField
             label="Starting Calorie Debt"
             value={config.startingCalorieDebtKcal}
@@ -491,34 +501,36 @@ export function SetupTab({
           />
 
           {/* 1-tap Recalc from BF% helper */}
-          <div className="rounded-xl bg-[#0D0D11] border border-[#23232B] p-3 flex flex-col min-[360px]:flex-row min-[360px]:items-center justify-between gap-2.5">
+          <div className="revolut-tile p-3.5 flex flex-col min-[360px]:flex-row min-[360px]:items-center justify-between gap-2.5">
             <div className="min-w-0">
-              <div className="text-[11px] font-medium text-zinc-300 tabular-nums">
+              <div className="text-xs font-semibold text-[#1C1917] tabular-nums">
                 Implied target{' '}
                 <span className="whitespace-nowrap">
                   ~{suggested.impliedTargetWeightKg.toFixed(1)} kg
                 </span>
               </div>
-              <div className="text-[11px] text-zinc-500 tabular-nums">
+              <div className="text-[11px] text-[#78716C] tabular-nums mt-0.5">
                 {suggested.fatToLoseKg.toFixed(2)} kg fat ·{' '}
                 {suggested.startingDebtKcal.toLocaleString()} kcal debt
               </div>
             </div>
-            <button
+            <motion.button
               type="button"
+              whileTap={debtDiffers ? tap : undefined}
+              transition={snappy}
               onClick={() =>
                 updateField('startingCalorieDebtKcal', suggested.startingDebtKcal)
               }
               disabled={!debtDiffers}
-              className={`shrink-0 inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 rounded-xl text-xs font-semibold border transition-transform transition-colors active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70 ${
+              className={`shrink-0 inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-full text-xs font-semibold border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F6A58]/45 ${
                 debtDiffers
-                  ? 'bg-teal-500/15 border-teal-500/35 text-teal-300 hover:bg-teal-500/20'
-                  : 'bg-zinc-900/70 border-[#23232B] text-zinc-500 cursor-default'
+                  ? 'bg-[#3F6A58]/[0.12] border-[#3F6A58]/30 text-[#2F5445] hover:bg-[#3F6A58]/[0.18]'
+                  : 'bg-white/60 border-[#1C1917]/[0.07] text-[#A8A29E] cursor-default'
               }`}
             >
               <Calculator className="w-3.5 h-3.5" />
               {debtDiffers ? 'Recalc from BF%' : 'Synced'}
-            </button>
+            </motion.button>
           </div>
         </div>
 
@@ -527,9 +539,10 @@ export function SetupTab({
             label="Base Burn"
             value={config.baseBurnKcal}
             unit="kcal"
-            min={800}
+            min={minBaseBurnKcal}
             max={6000}
-            helper="Historical closed days keep their snapshot"
+            belowMinHint={`Min ${minBaseBurnKcal.toLocaleString()} kcal (BMR floor)`}
+            helper={`BMR floor: ${minBaseBurnKcal.toLocaleString()} kcal (Katch-McArdle) · past days stay locked`}
             onCommit={(val) => updateField('baseBurnKcal', val)}
           />
           <NumericField
@@ -547,7 +560,7 @@ export function SetupTab({
         <div className="space-y-1.5">
           <label
             htmlFor="setup-start-date"
-            className="block text-[11px] font-medium text-zinc-400"
+            className="block text-[11px] font-medium text-[#57534E]"
           >
             Cut Start Date (Day 1)
           </label>
@@ -560,11 +573,11 @@ export function SetupTab({
                 updateField('startDate', e.target.value);
               }
             }}
-            className="h-11 w-full min-w-0 appearance-none rounded-xl bg-[#0D0D11] border border-[#262630] px-3 text-base font-semibold text-zinc-100 tabular-nums focus:outline-none focus:border-teal-400/70 focus:ring-2 focus:ring-teal-500/20"
+            className="h-11 w-full min-w-0 appearance-none rounded-[16px] bg-white/80 border border-[#1C1917]/[0.10] px-3 text-base font-semibold text-[#1C1917] tabular-nums focus:outline-none focus:border-[#3F6A58] focus:ring-2 focus:ring-[#3F6A58]/20"
           />
           {preCutLoggedCount > 0 && (
-            <div className="flex items-start gap-2 rounded-xl bg-amber-500/10 border border-amber-500/25 px-3 py-2 text-[11px] text-amber-200 leading-snug">
-              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-400" />
+            <div className="flex items-start gap-2 rounded-[16px] bg-[#B07D48]/[0.12] border border-[#B07D48]/25 px-3 py-2 text-[11px] text-[#8F6334] leading-snug">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#B07D48]" />
               <span>
                 {preCutLoggedCount} logged{' '}
                 {preCutLoggedCount === 1 ? 'entry predates' : 'entries predate'} this
@@ -573,52 +586,69 @@ export function SetupTab({
             </div>
           )}
         </div>
-      </section>
+      </motion.section>
 
       {/* 2. CUT PHASE SCHEDULE */}
-      <section className="card-surface rounded-2xl p-3.5 min-[360px]:p-4 space-y-3.5">
+      <motion.section
+        initial={cardInitial}
+        whileInView={cardWhileInView}
+        viewport={CARD_REVEAL_VIEWPORT}
+        transition={smooth}
+        className="revolut-card p-4 min-[360px]:p-5 space-y-4"
+      >
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-zinc-100">
+            <h2 className="text-[15px] font-semibold tracking-tight text-[#1C1917]">
               Cut Phase Schedule
             </h2>
-            <p className="text-[11px] text-zinc-400 mt-0.5">
+            <p className="text-xs text-[#78716C] mt-0.5">
               Auto mode follows Sprint → Refeed → Moderate
             </p>
           </div>
-          <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded-full bg-zinc-900 border border-[#262630] text-zinc-300 tabular-nums">
+          <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide px-2.5 py-1 rounded-full bg-[#EDEAE3] border border-[#1C1917]/[0.07] text-[#57534E] tabular-nums">
             Day {summary.currentCutDay} · {autoScheduledPhase}
           </span>
         </div>
 
+        {/* Active Phase Mode with sliding white ceramic pill over warm pebble tray */}
         <div className="space-y-1.5">
-          <span className="block text-[11px] font-medium text-zinc-400">
+          <span className="block text-[11px] font-medium text-[#57534E]">
             Active Phase Mode
           </span>
           <div
             role="radiogroup"
             aria-label="Active Phase Mode"
-            className="grid grid-cols-4 gap-1 min-[360px]:gap-1.5"
+            className="grid grid-cols-4 gap-1 rounded-full bg-[#E8E4DC]/80 border border-[#1C1917]/[0.06] p-1"
           >
             {PHASE_MODES.map((mode) => {
               const active = config.activePhaseMode === mode.id;
               return (
-                <button
+                <motion.button
                   key={mode.id}
                   type="button"
                   role="radio"
                   aria-checked={active}
+                  whileTap={tap}
+                  transition={snappy}
                   onClick={() => updateField('activePhaseMode', mode.id)}
-                  className={`min-h-[44px] rounded-xl border text-[11px] min-[360px]:text-xs font-semibold transition-transform transition-colors active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70 ${
+                  className={`relative min-h-[44px] rounded-full text-[11px] min-[360px]:text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F6A58]/45 ${
                     active
                       ? mode.id === 'refeed'
-                        ? 'bg-amber-500/15 border-amber-400/50 text-amber-300'
-                        : 'bg-teal-500/15 border-teal-400/50 text-teal-300'
-                      : 'bg-[#0D0D11] border-[#23232B] text-zinc-400 hover:border-zinc-700'
+                        ? 'text-[#8F6334]'
+                        : 'text-[#1C1917]'
+                      : 'text-[#78716C] hover:text-[#1C1917]'
                   }`}
                 >
-                  {mode.label}
-                </button>
+                  {active && (
+                    <motion.span
+                      layoutId="setupPhasePill"
+                      transition={snappy}
+                      aria-hidden="true"
+                      className="absolute inset-0 rounded-full bg-white shadow-sm border border-[#1C1917]/[0.08]"
+                    />
+                  )}
+                  <span className="relative z-10">{mode.label}</span>
+                </motion.button>
               );
             })}
           </div>
@@ -678,15 +708,21 @@ export function SetupTab({
             updateField('phases', { ...config.phases, moderateDeficitKcal: val })
           }
         />
-      </section>
+      </motion.section>
 
       {/* 3. ACTIVITY CHIP PRESETS */}
-      <section className="card-surface rounded-2xl p-3.5 min-[360px]:p-4 space-y-3">
+      <motion.section
+        initial={cardInitial}
+        whileInView={cardWhileInView}
+        viewport={CARD_REVEAL_VIEWPORT}
+        transition={smooth}
+        className="revolut-card p-4 min-[360px]:p-5 space-y-3.5"
+      >
         <div>
-          <h2 className="text-sm font-semibold text-zinc-100">
+          <h2 className="text-[15px] font-semibold tracking-tight text-[#1C1917]">
             Activity Chip Presets
           </h2>
-          <p className="text-[11px] text-zinc-400 mt-0.5">
+          <p className="text-xs text-[#78716C] mt-0.5">
             Net exercise burn added when tapped in Evening OMAD
           </p>
         </div>
@@ -768,15 +804,21 @@ export function SetupTab({
             }
           />
         </div>
-      </section>
+      </motion.section>
 
       {/* 4. NON-COURT STEP TIER PRESETS */}
-      <section className="card-surface rounded-2xl p-3.5 min-[360px]:p-4 space-y-3">
+      <motion.section
+        initial={cardInitial}
+        whileInView={cardWhileInView}
+        viewport={CARD_REVEAL_VIEWPORT}
+        transition={smooth}
+        className="revolut-card p-4 min-[360px]:p-5 space-y-3.5"
+      >
         <div>
-          <h2 className="text-sm font-semibold text-zinc-100">
+          <h2 className="text-[15px] font-semibold tracking-tight text-[#1C1917]">
             Non-Court Step Tier Presets
           </h2>
-          <p className="text-[11px] text-zinc-400 mt-0.5">
+          <p className="text-xs text-[#78716C] mt-0.5">
             Daily NEAT adjustment relative to a normal ~8k step day
           </p>
         </div>
@@ -827,20 +869,26 @@ export function SetupTab({
             }
           />
         </div>
-      </section>
+      </motion.section>
 
       {/* 5. PROTEIN TARGET */}
-      <section className="card-surface rounded-2xl p-3.5 min-[360px]:p-4 space-y-3">
+      <motion.section
+        initial={cardInitial}
+        whileInView={cardWhileInView}
+        viewport={CARD_REVEAL_VIEWPORT}
+        transition={smooth}
+        className="revolut-card p-4 min-[360px]:p-5 space-y-3.5"
+      >
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-zinc-100">
+            <h2 className="text-[15px] font-semibold tracking-tight text-[#1C1917]">
               Protein Target
             </h2>
-            <p className="text-[11px] text-zinc-400 mt-0.5">
+            <p className="text-xs text-[#78716C] mt-0.5">
               Hitting daily target upgrades TEF from 10% → 12%
             </p>
           </div>
-          <span className="shrink-0 text-[11px] font-semibold tabular-nums text-emerald-300 bg-emerald-500/12 border border-emerald-500/25 rounded-full px-2.5 py-0.5">
+          <span className="shrink-0 text-[11px] font-semibold tabular-nums text-[#2F5445] bg-[#3F6A58]/[0.10] border border-[#3F6A58]/25 rounded-full px-2.5 py-1">
             10% → 12% TEF
           </span>
         </div>
@@ -853,80 +901,82 @@ export function SetupTab({
           max={500}
           onCommit={(val) => updateField('proteinTargetGrams', val)}
         />
-      </section>
+      </motion.section>
 
-      {/* 6. DATA MANAGEMENT & BULLETPROOF iOS BACKUP */}
-      <section className="card-surface rounded-2xl p-3.5 min-[360px]:p-4 space-y-3">
+      {/* 6. BACKUP & DATA */}
+      <motion.section
+        initial={cardInitial}
+        whileInView={cardWhileInView}
+        viewport={CARD_REVEAL_VIEWPORT}
+        transition={smooth}
+        className="revolut-card p-4 min-[360px]:p-5 space-y-3.5"
+      >
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-zinc-100">
+            <h2 className="text-[15px] font-semibold tracking-tight text-[#1C1917]">
               Backup &amp; Data
             </h2>
-            <p className="text-[11px] text-zinc-400 mt-0.5">
+            <p className="text-xs text-[#78716C] mt-0.5">
               Stored locally on device · share or save JSON backups to Files
             </p>
           </div>
-          <span
-            className={`shrink-0 text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
-              isDemoData
-                ? 'bg-sky-500/12 border-sky-500/30 text-sky-300'
-                : 'bg-zinc-900 border-[#262630] text-zinc-400'
-            }`}
-          >
-            {isDemoData ? 'Demo Active' : 'Personal Log'}
+          <span className="shrink-0 text-[10px] font-semibold px-2.5 py-1 rounded-full border bg-[#EDEAE3] border-[#1C1917]/[0.07] text-[#57534E]">
+            On-Device
           </span>
         </div>
 
         {/* Backup Freshness & Overdue Reminder Row */}
         <div
-          className={`rounded-xl border px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs ${
-            backupOverdue
-              ? 'bg-amber-500/10 border-amber-500/30'
-              : 'bg-[#0D0D11] border-[#23232B]'
+          className={`revolut-tile px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs ${
+            backupOverdue ? '!bg-[#B07D48]/[0.12] !border-[#B07D48]/30' : ''
           }`}
         >
           <div className="flex items-center gap-2 min-w-0">
             {backupOverdue ? (
-              <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" />
+              <AlertTriangle className="w-4 h-4 shrink-0 text-[#B07D48]" />
             ) : (
-              <ShieldCheck className="w-4 h-4 shrink-0 text-emerald-400" />
+              <ShieldCheck className="w-4 h-4 shrink-0 text-[#3F6A58]" />
             )}
-            <span className="text-zinc-300 tabular-nums truncate">
+            <span className="text-[#57534E] tabular-nums truncate">
               Last backup:{' '}
               <strong
-                className={backupOverdue ? 'text-amber-200' : 'text-zinc-100'}
+                className={backupOverdue ? 'text-[#8F6334]' : 'text-[#1C1917]'}
               >
                 {backupFreshness}
               </strong>
             </span>
           </div>
           {backupOverdue && (
-            <span className="shrink-0 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/35 text-amber-200">
+            <span className="shrink-0 text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-[#B07D48]/[0.16] border border-[#B07D48]/30 text-[#8F6334]">
               Backup due (&gt;7d)
             </span>
           )}
         </div>
 
         {/* Bulletproof Share / Save / Copy / Import / Paste Restore Controls */}
-        <div className="space-y-2">
+        <div className="space-y-2.5">
           <div className="grid grid-cols-1 min-[360px]:grid-cols-[1fr_auto] gap-2">
-            <button
+            <motion.button
               type="button"
+              whileTap={tap}
+              transition={snappy}
               onClick={() => void handleShareOrSaveBackup()}
-              className="min-h-[46px] px-3.5 rounded-xl bg-[#181820] border border-[#282833] text-zinc-100 text-sm font-semibold flex items-center justify-center gap-2 hover:bg-zinc-800 active:scale-[0.97] transition-transform transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70"
+              className="min-h-[46px] px-4 rounded-full bg-[#1C1917] text-[#FAF9F6] text-sm font-semibold flex items-center justify-center gap-2 hover:bg-[#292524] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F6A58]/45"
             >
-              <Share className="w-4 h-4 text-teal-400 shrink-0" />
+              <Share className="w-4 h-4 text-[#FAF9F6]/90 shrink-0" />
               <span className="truncate">Share / Save Backup</span>
-            </button>
+            </motion.button>
 
-            <button
+            <motion.button
               type="button"
+              whileTap={tap}
+              transition={snappy}
               onClick={() => void handleCopyJson()}
-              className="min-h-[46px] px-3.5 rounded-xl bg-[#121216] border border-[#282833] text-zinc-200 text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-zinc-800/70 active:scale-[0.97] transition-transform transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70"
+              className="min-h-[46px] px-4 rounded-full revolut-pill-well text-[#1C1917] text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F6A58]/45"
             >
-              <Copy className="w-3.5 h-3.5 text-zinc-400" />
+              <Copy className="w-3.5 h-3.5 text-[#57534E]" />
               Copy JSON
-            </button>
+            </motion.button>
           </div>
 
           <input
@@ -938,92 +988,95 @@ export function SetupTab({
           />
 
           <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-2">
-            <button
+            <motion.button
               type="button"
+              whileTap={tap}
+              transition={snappy}
               onClick={() => fileInputRef.current?.click()}
-              className="min-h-[44px] px-3 rounded-xl bg-[#121216] border border-[#282833] text-zinc-200 text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-zinc-800/70 active:scale-[0.97] transition-transform transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70"
+              className="min-h-[44px] px-3.5 rounded-full revolut-pill-well text-[#1C1917] text-xs font-semibold flex items-center justify-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F6A58]/45"
             >
-              <Upload className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+              <Upload className="w-3.5 h-3.5 text-[#57534E] shrink-0" />
               <span className="truncate">Import .json File</span>
-            </button>
+            </motion.button>
 
-            <button
+            <motion.button
               type="button"
+              whileTap={tap}
+              transition={snappy}
               onClick={() => setShowPasteImport((prev) => !prev)}
-              className={`min-h-[44px] px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 active:scale-[0.97] transition-transform transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70 ${
+              className={`min-h-[44px] px-3.5 rounded-full border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F6A58]/45 ${
                 showPasteImport
-                  ? 'bg-sky-500/15 border-sky-400/50 text-sky-300'
-                  : 'bg-[#121216] border-[#282833] text-zinc-200 hover:bg-zinc-800/70'
+                  ? 'bg-[#4A6B82]/[0.12] border-[#4A6B82]/35 text-[#3B596E]'
+                  : 'revolut-pill-well border-[#1C1917]/[0.08] text-[#1C1917]'
               }`}
             >
               <ClipboardPaste className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">Paste JSON</span>
-            </button>
+            </motion.button>
           </div>
 
-          {showPasteImport && (
-            <div className="space-y-2 pt-1">
-              <textarea
-                rows={4}
-                value={pasteJson}
-                onChange={(e) => setPasteJson(e.target.value)}
-                placeholder='{"version":1,"config":{...},"entries":{...}}'
-                className="w-full rounded-xl bg-[#0D0D11] border border-[#282833] p-3 font-mono text-base leading-snug text-zinc-200 placeholder:text-zinc-600 focus:outline-none focus:border-teal-400/70"
-              />
-              <button
-                type="button"
-                onClick={handlePasteImport}
-                className="w-full min-h-[44px] rounded-xl bg-teal-400 text-zinc-950 text-xs font-semibold hover:bg-teal-300 active:scale-[0.97] transition-transform transition-colors"
+          <AnimatePresence initial={false}>
+            {showPasteImport && (
+              <motion.div
+                initial={{ opacity: 0, y: -6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={smooth}
+                className="space-y-2 pt-1"
               >
-                Restore from Pasted JSON
-              </button>
-            </div>
-          )}
+                <textarea
+                  rows={4}
+                  value={pasteJson}
+                  onChange={(e) => setPasteJson(e.target.value)}
+                  placeholder='{"version":1,"config":{...},"entries":{...}}'
+                  className="w-full rounded-[18px] bg-white/85 border border-[#1C1917]/[0.10] p-3 font-mono text-base leading-snug text-[#1C1917] placeholder:text-[#A8A29E] focus:outline-none focus:border-[#3F6A58]"
+                />
+                <motion.button
+                  type="button"
+                  whileTap={tap}
+                  transition={snappy}
+                  onClick={handlePasteImport}
+                  className="w-full min-h-[44px] rounded-full bg-[#2F5445] text-[#FAF9F6] text-xs font-semibold hover:bg-[#254438] transition-colors"
+                >
+                  Import Pasted JSON
+                </motion.button>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
 
-        {/* Dataset Controls: Demo / Wipe */}
-        <div className="pt-2.5 border-t border-[#23232B] grid grid-cols-1 gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setConfirmWipe(false);
-              onLoadDemo();
-              setToast({
-                tone: 'success',
-                message:
-                  'Loaded 21-day demo cut (Day 21 open for evening close-out).',
-              });
-            }}
-            className="w-full min-h-[46px] px-4 rounded-xl bg-teal-500/12 border border-teal-500/30 text-teal-300 text-sm font-semibold flex items-center justify-center gap-2 hover:bg-teal-500/18 active:scale-[0.97] transition-transform transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70"
-          >
-            <Sparkles className="w-4 h-4" />
-            Load 21-Day Demo Cut
-          </button>
-
+        {/* Reset Control */}
+        <div className="pt-3 border-t border-[#1C1917]/[0.07] grid grid-cols-1 gap-2">
           {!confirmWipe ? (
-            <button
+            <motion.button
               type="button"
+              whileTap={tap}
+              transition={snappy}
               onClick={() => setConfirmWipe(true)}
-              className="w-full min-h-[46px] px-4 rounded-xl bg-rose-500/8 border border-rose-500/25 text-rose-300 text-sm font-semibold flex items-center justify-center gap-2 hover:bg-rose-500/14 active:scale-[0.97] transition-transform transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400/70"
+              className="w-full min-h-[46px] px-4 rounded-full bg-[#A85549]/[0.08] border border-[#A85549]/30 text-[#96463B] text-sm font-semibold flex items-center justify-center gap-2 hover:bg-[#A85549]/[0.14] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A85549]/40"
             >
               <RotateCcw className="w-4 h-4" />
               Wipe &amp; Start Day 1
-            </button>
+            </motion.button>
           ) : (
-            <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-3 space-y-2.5">
-              <p className="text-xs text-rose-200 text-center">
+            <div className="rounded-[20px] border border-[#A85549]/30 bg-[#A85549]/[0.09] p-3.5 space-y-2.5">
+              <p className="text-xs text-[#96463B] font-medium text-center">
                 Clear all logged days and reset to a fresh Day 1?
               </p>
               <div className="grid grid-cols-2 gap-2">
-                <button
+                <motion.button
                   type="button"
+                  whileTap={tap}
+                  transition={snappy}
                   onClick={() => setConfirmWipe(false)}
-                  className="min-h-[44px] rounded-xl bg-zinc-900 border border-[#282833] text-xs font-semibold text-zinc-300 active:scale-[0.97] transition-transform"
+                  className="min-h-[44px] rounded-full revolut-pill-well text-xs font-semibold text-[#57534E]"
                 >
                   Cancel
-                </button>
-                <button
+                </motion.button>
+                <motion.button
                   type="button"
+                  whileTap={tap}
+                  transition={snappy}
                   onClick={() => {
                     setConfirmWipe(false);
                     onResetFresh();
@@ -1032,43 +1085,51 @@ export function SetupTab({
                       message: 'Reset to fresh Day 1 with clean defaults.',
                     });
                   }}
-                  className="min-h-[44px] rounded-xl bg-rose-500 text-zinc-950 text-xs font-semibold active:scale-[0.97] transition-transform"
+                  className="min-h-[44px] rounded-full bg-[#A85549] text-[#FAF9F6] text-xs font-semibold hover:bg-[#96463B] transition-colors"
                 >
                   Confirm Wipe
-                </button>
+                </motion.button>
               </div>
             </div>
           )}
         </div>
-      </section>
+      </motion.section>
 
-      {/* Fixed Floating Feedback Toast above BottomNav */}
-      {toast && (
-        <div
-          role="status"
-          aria-live="polite"
-          className={`fixed bottom-[calc(76px+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 w-[calc(100%-2rem)] max-w-[calc(28rem-2rem)] z-40 rounded-2xl border px-3.5 py-2.5 flex items-center gap-2.5 text-xs shadow-2xl backdrop-blur-md ${
-            toast.tone === 'success'
-              ? 'bg-[#111A18]/95 border-emerald-500/40 text-emerald-100'
-              : 'bg-[#1F1216]/95 border-rose-500/45 text-rose-100'
-          }`}
-        >
-          {toast.tone === 'success' ? (
-            <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
-          ) : (
-            <AlertTriangle className="w-4 h-4 shrink-0 text-rose-400" />
-          )}
-          <span className="flex-1 leading-snug">{toast.message}</span>
-          <button
-            type="button"
-            onClick={() => setToast(null)}
-            aria-label="Dismiss notification"
-            className="shrink-0 w-11 h-11 -my-2 -mr-2 rounded-xl flex items-center justify-center text-zinc-400 hover:text-zinc-100 active:scale-[0.97] transition-transform"
+      {/* Fixed Floating Feedback Toast positioned cleanly above the detached floating glass dock */}
+      <AnimatePresence>
+        {toast && (
+          <motion.div
+            role="status"
+            aria-live="polite"
+            initial={{ opacity: 0, y: 12, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 10, scale: 0.96 }}
+            transition={snappy}
+            className={`fixed bottom-[calc(86px+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 w-[calc(100%-2rem)] max-w-[calc(28rem-2rem)] z-40 revolut-tooltip px-3.5 py-2.5 flex items-center gap-2.5 text-xs ${
+              toast.tone === 'success'
+                ? '!border-[#3F6A58]/30 text-[#1C1917]'
+                : '!border-[#A85549]/35 text-[#96463B]'
+            }`}
           >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      )}
+            {toast.tone === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-[#3F6A58]" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 shrink-0 text-[#A85549]" />
+            )}
+            <span className="flex-1 leading-snug font-medium">{toast.message}</span>
+            <motion.button
+              type="button"
+              whileTap={tap}
+              transition={snappy}
+              onClick={() => setToast(null)}
+              aria-label="Dismiss notification"
+              className="shrink-0 w-11 h-11 -my-2 -mr-2 rounded-full flex items-center justify-center text-[#78716C] hover:text-[#1C1917]"
+            >
+              <X className="w-4 h-4" />
+            </motion.button>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

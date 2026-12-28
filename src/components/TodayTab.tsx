@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react';
-import { Clock, Flame, RotateCcw, Sparkles, X } from 'lucide-react';
+import { motion, useScroll, useTransform } from 'framer-motion';
+import { Clock, Flame, X } from 'lucide-react';
 import type {
   CutPhase,
   CutSummary,
@@ -10,6 +11,9 @@ import type {
 } from '../types';
 import { calculateLiveDayBudget, DEFAULT_ACTIVITIES } from '../engine/defaults';
 import { formatMediumDate, formatShortDate } from '../utils/dates';
+import { AmbientGlow } from '../ui/AmbientGlow';
+import { AnimatedNumber } from '../ui/AnimatedNumber';
+import { useMotionPresets } from '../ui/motion';
 import { HeroCountdownCard } from './HeroCountdownCard';
 import { MorningCheckInCard } from './MorningCheckInCard';
 import {
@@ -23,7 +27,6 @@ export interface TodayTabProps {
   summary: CutSummary;
   todayEntry: DayEntry | undefined;
   yesterdayEntry: DayEntry | undefined;
-  isDemoData: boolean;
   isLateNight: boolean;
   onSaveMorning: (morning: Omit<MorningLog, 'loggedAt'>) => void;
   onSaveEvening: (
@@ -35,9 +38,8 @@ export interface TodayTabProps {
   ) => void;
   onEditDate: (date: string) => void;
   onOpenWhatIf: () => void;
+  onOpenSetup: () => void;
   onApplyRecalibration: () => void;
-  onLoadDemo: () => void;
-  onResetFresh: () => void;
   onOpenAnalytics: () => void;
 }
 
@@ -68,18 +70,35 @@ export function TodayTab({
   summary,
   todayEntry,
   yesterdayEntry,
-  isDemoData,
   isLateNight,
   onSaveMorning,
   onSaveEvening,
   onSaveEveningForDate,
   onEditDate,
   onOpenWhatIf,
+  onOpenSetup,
   onApplyRecalibration,
-  onLoadDemo,
-  onResetFresh,
   onOpenAnalytics,
 }: TodayTabProps): JSX.Element {
+  const { reduced, snappy, tap } = useMotionPresets();
+  const { scrollY } = useScroll();
+
+  // GPU-only scroll-linked transforms for Atmospheric Wash, Hero collapse & Collapsed Balance Pill
+  const glowY = useTransform(scrollY, [0, 130], [0, -36]);
+  const glowOpacity = useTransform(scrollY, [0, 130], [1, 0.45]);
+  const heroScale = useTransform(scrollY, [0, 130], [1, 0.86]);
+  const heroOpacity = useTransform(scrollY, [0, 130], [1, 0.15]);
+  const heroY = useTransform(scrollY, [0, 130], [0, -22]);
+  const brandOpacity = useTransform(scrollY, [0, 95], [1, 0]);
+  const brandY = useTransform(scrollY, [0, 95], [0, -6]);
+  const pillOpacity = useTransform(scrollY, [45, 130], [0, 1]);
+  const pillY = useTransform(scrollY, [45, 130], [-8, 0]);
+  const headerFrostOpacity = useTransform(scrollY, [0, 100], [0, 1]);
+
+  const morningSectionRef = useRef<HTMLDivElement | null>(null);
+  const eveningSectionRef = useRef<HTMLDivElement | null>(null);
+  const [morningEditCount, setMorningEditCount] = useState(0);
+
   const showLateNightSwitch = isLateNight && yesterdayEntry?.status === 'open';
   const [loggingTarget, setLoggingTarget] = useState<'yesterday' | 'today'>(() =>
     showLateNightSwitch ? 'yesterday' : 'today'
@@ -99,7 +118,7 @@ export function TodayTab({
   const [dismissedRescueDate, setDismissedRescueDate] = useState<string | null>(null);
   useEffect(() => {
     setDismissedRescueDate(null);
-  }, [summary.todayDate, isDemoData]);
+  }, [summary.todayDate]);
 
   const isTargetingYesterday =
     showLateNightSwitch && loggingTarget === 'yesterday' && Boolean(yesterdayEntry);
@@ -119,30 +138,26 @@ export function TodayTab({
 
   const prevSyncRef = useRef<{
     activeDate: string;
-    isDemoData: boolean;
     eveningFingerprint: string;
     hadEntry: boolean;
   }>({
     activeDate: activeEveningDate,
-    isDemoData,
     eveningFingerprint,
     hadEntry: Boolean(activeEveningEntry),
   });
 
-  // Resync draft cleanly when switching Demo <-> Fresh Day 1, date/target changes, or saved evening
-  // changes, while preserving an in-progress PM draft if the user simply saves AM check-in first.
+  // Resync draft cleanly on date/target changes, saved evening updates, or reset to Day 1,
+  // while preserving an in-progress PM draft if the user saves AM check-in first.
   useEffect(() => {
     const prev = prevSyncRef.current;
     const hasEntry = Boolean(activeEveningEntry);
     const shouldResync =
       prev.activeDate !== activeEveningDate ||
-      prev.isDemoData !== isDemoData ||
       prev.eveningFingerprint !== eveningFingerprint ||
       (prev.hadEntry && !hasEntry);
 
     prevSyncRef.current = {
       activeDate: activeEveningDate,
-      isDemoData,
       eveningFingerprint,
       hadEntry: hasEntry,
     };
@@ -151,7 +166,7 @@ export function TodayTab({
       setEveningDraft(buildEveningDraft(activeEveningEntry));
       setIsEditingEvening(false);
     }
-  }, [activeEveningDate, isDemoData, eveningFingerprint, activeEveningEntry]);
+  }, [activeEveningDate, eveningFingerprint, activeEveningEntry]);
 
   const targetMetrics = useMemo(
     () => summary.days.find((day) => day.date === activeEveningDate),
@@ -208,30 +223,25 @@ export function TodayTab({
 
   const projectedDeficit = liveBudget.projectedDeficitKcal;
 
-  let deficitBadgeClass = 'bg-teal-500/12 border-teal-500/30 text-teal-300';
-  let deficitDotClass = 'bg-teal-400';
+  let deficitBadgeClass = 'bg-[#3F6A58]/[0.10] border-[#3F6A58]/25 text-[#2F5445]';
+  let deficitDotClass = 'bg-[#3F6A58]';
   let deficitPrefix = isClosedView ? 'Final Deficit' : 'Projected Deficit';
-  let deficitValueText = '';
+  let deficitSignPrefix = '-';
 
   if (projectedDeficit !== null) {
     if (projectedDeficit < 0) {
-      deficitBadgeClass = 'bg-rose-500/12 border-rose-500/30 text-rose-300';
-      deficitDotClass = 'bg-rose-400';
+      deficitBadgeClass = 'bg-[#A85549]/[0.10] border-[#A85549]/25 text-[#96463B]';
+      deficitDotClass = 'bg-[#A85549]';
       deficitPrefix = isClosedView ? 'Final Surplus' : 'Projected Surplus';
-      deficitValueText = `+${Math.abs(projectedDeficit).toLocaleString()} kcal`;
+      deficitSignPrefix = '+';
     } else if (
       projectedDeficit === 0 ||
       (effectivePhase === 'refeed' && projectedDeficit <= 200)
     ) {
-      deficitBadgeClass = 'bg-amber-500/12 border-amber-500/30 text-amber-300';
-      deficitDotClass = 'bg-amber-400';
+      deficitBadgeClass = 'bg-[#B07D48]/[0.12] border-[#B07D48]/25 text-[#8F6334]';
+      deficitDotClass = 'bg-[#B07D48]';
       deficitPrefix = effectivePhase === 'refeed' ? 'Refeed' : 'Maintenance';
-      deficitValueText =
-        projectedDeficit === 0
-          ? '0 kcal'
-          : `-${projectedDeficit.toLocaleString()} kcal`;
-    } else {
-      deficitValueText = `-${projectedDeficit.toLocaleString()} kcal`;
+      deficitSignPrefix = projectedDeficit === 0 ? '' : '-';
     }
   }
 
@@ -246,6 +256,33 @@ export function TodayTab({
     setIsEditingEvening(false);
   };
 
+  const handleQuickWeighIn = (): void => {
+    setMorningEditCount((c) => c + 1);
+    window.setTimeout(() => {
+      morningSectionRef.current?.scrollIntoView({
+        behavior: reduced ? 'auto' : 'smooth',
+        block: 'center',
+      });
+      const input = document.getElementById('morning-weight-input') as HTMLInputElement | null;
+      input?.focus({ preventScroll: true });
+    }, 90);
+  };
+
+  const handleQuickLogOmad = (): void => {
+    if (isClosedDay && !isEditingEvening) {
+      setEveningDraft(buildEveningDraft(activeEveningEntry));
+      setIsEditingEvening(true);
+    }
+    window.setTimeout(() => {
+      eveningSectionRef.current?.scrollIntoView({
+        behavior: reduced ? 'auto' : 'smooth',
+        block: 'start',
+      });
+      const input = document.getElementById('dinner-calories-input') as HTMLInputElement | null;
+      input?.focus({ preventScroll: true });
+    }, 90);
+  };
+
   const rescue = summary.yesterdayRescue;
   const showRescueBanner =
     rescue !== null && dismissedRescueDate !== rescue.yesterdayDate;
@@ -254,230 +291,280 @@ export function TodayTab({
     ? formatShortDate(yesterdayEntry.date)
     : undefined;
 
-  return (
-    <div className="w-full pb-4 space-y-3">
-      {/* 1. Frosted-Glass Sticky Top Header Bar */}
-      <header className="sticky top-0 z-20 -mx-4 px-4 py-2.5 backdrop-blur-md bg-[#09090B]/80 border-b border-[#23232B]/60 flex items-center justify-between gap-2 min-h-[44px]">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-8 h-8 rounded-xl bg-teal-500/14 border border-teal-500/30 flex items-center justify-center shrink-0">
-            <Flame className="w-4 h-4 text-teal-400" />
-          </div>
-          <div className="min-w-0">
-            <h1 className="text-[15px] font-semibold tracking-tight text-zinc-50 leading-none truncate">
-              CutLedger
-            </h1>
-            <p className="text-xs text-zinc-400 leading-tight mt-0.5 truncate">
-              {formatMediumDate(summary.todayDate)}
-            </p>
-          </div>
-        </div>
+  const remainingDebtRounded = Math.max(0, Math.round(summary.remainingDebtKcal));
+  const cumDeficitRounded = Math.round(summary.cumDeficitKcal);
+  const isNetSurplus = summary.cumDeficitKcal < 0 && cumDeficitRounded < 0;
 
-        <div className="shrink-0">
-          {isDemoData ? (
-            <button
-              type="button"
-              onClick={onResetFresh}
-              className="min-h-[44px] px-2.5 min-[360px]:px-3 rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-300 text-xs font-medium inline-flex items-center gap-1.5 hover:bg-amber-500/18 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70 transition-transform whitespace-nowrap"
+  const phaseDotClass =
+    summary.currentPhase === 'sprint'
+      ? 'bg-[#4A6B82]'
+      : summary.currentPhase === 'refeed'
+        ? 'bg-[#B07D48]'
+        : 'bg-[#3F6A58]';
+
+  return (
+    <div className="relative w-full">
+      {/* Phase-reactive daylight Nordic mineral wash behind Hero */}
+      <AmbientGlow
+        phase={summary.currentPhase}
+        y={reduced ? undefined : glowY}
+        opacity={reduced ? undefined : glowOpacity}
+      />
+
+      <div className="relative z-10 w-full pb-4 space-y-4">
+        {/* 1. Sticky Frosted Alabaster Top Header with Scroll-Linked Collapsed Balance Pill */}
+        <header className="sticky top-0 z-30 -mx-4 px-4 py-2.5 flex items-center justify-between gap-2 min-h-[54px]">
+          <motion.div
+            aria-hidden="true"
+            style={reduced ? undefined : { opacity: headerFrostOpacity }}
+            className="pointer-events-none absolute inset-0 backdrop-blur-xl bg-[#F6F5F1]/82 border-b border-[#1C1917]/[0.07]"
+          />
+
+          {/* Morphing Left Region: Brand Title -> Collapsed Balance Pill */}
+          <div className="relative z-10 flex-1 min-w-0 h-10 flex items-center">
+            <motion.div
+              style={reduced ? undefined : { opacity: brandOpacity, y: brandY }}
+              className="flex items-center gap-2.5 min-w-0"
             >
-              <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-              <span>Demo · Reset</span>
-            </button>
-          ) : summary.days.length === 0 ? (
-            <button
-              type="button"
-              onClick={onLoadDemo}
-              className="min-h-[44px] px-2.5 min-[360px]:px-3 rounded-xl bg-teal-500/12 border border-teal-500/30 text-teal-300 text-xs font-medium inline-flex items-center gap-1.5 hover:bg-teal-500/20 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70 transition-transform whitespace-nowrap"
-            >
-              <Sparkles className="w-3.5 h-3.5 shrink-0" />
-              <span>Demo Mode</span>
-            </button>
-          ) : (
-            <div className="px-2.5 py-1.5 rounded-xl bg-[#121216] border border-[#23232B] text-xs font-medium text-zinc-400 tabular-nums whitespace-nowrap">
+              <div className="w-8 h-8 rounded-full revolut-pill-well flex items-center justify-center shrink-0">
+                <Flame className="w-4 h-4 text-[#2F5445]" />
+              </div>
+              <div className="min-w-0">
+                <h1 className="text-[15px] font-semibold tracking-tight text-[#1C1917] leading-none truncate">
+                  CutLedger
+                </h1>
+                <p className="text-xs text-[#78716C] leading-tight mt-0.5 truncate">
+                  {formatMediumDate(summary.todayDate)}
+                </p>
+              </div>
+            </motion.div>
+
+            {!reduced && (
+              <motion.div
+                style={{ opacity: pillOpacity, y: pillY }}
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 left-0 flex items-center max-w-full"
+              >
+                <div className="rounded-full revolut-pill-well px-3 py-1.5 flex items-center gap-1.5 text-[11px] min-[360px]:text-xs font-semibold text-[#1C1917] tabular-nums max-w-full">
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                      isNetSurplus ? 'bg-[#A85549]' : phaseDotClass
+                    }`}
+                  />
+                  <span className="truncate">
+                    {isNetSurplus
+                      ? `+${Math.abs(cumDeficitRounded).toLocaleString()} surplus · ${summary.estBodyFatPct.toFixed(1)}%`
+                      : `${remainingDebtRounded.toLocaleString()} kcal left · ${summary.estBodyFatPct.toFixed(1)}% BF`}
+                  </span>
+                </div>
+              </motion.div>
+            )}
+          </div>
+
+          {/* Right Calm Day Pill */}
+          <div className="relative z-10 shrink-0">
+            <div className="px-3 py-1.5 rounded-full revolut-pill-well text-xs font-medium text-[#57534E] tabular-nums whitespace-nowrap">
               Day {Math.max(1, summary.currentCutDay)}
             </div>
-          )}
-        </div>
-      </header>
+          </div>
+        </header>
 
-      {/* 1b. "Unclosed Yesterday" Rescue Banner */}
-      {showRescueBanner && rescue && (
-        <div
-          role="region"
-          aria-label="Yesterday check-in reminder"
-          className={`rounded-2xl border pl-3 pr-1.5 py-1 flex items-center justify-between gap-1.5 ${
-            rescue.reason === 'open'
-              ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
-              : 'bg-sky-500/10 border-sky-500/30 text-sky-200'
-          }`}
-        >
-          <button
-            type="button"
-            onClick={() => onEditDate(rescue.yesterdayDate)}
-            className="flex-1 min-w-0 min-h-[44px] py-1.5 flex items-center gap-2 text-left active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70 rounded-xl transition-transform"
+        {/* 1b. "Unclosed Yesterday" Ceramic Rescue Banner */}
+        {showRescueBanner && rescue && (
+          <div
+            role="region"
+            aria-label="Yesterday check-in reminder"
+            className={`rounded-[22px] backdrop-blur-xl border pl-3.5 pr-1.5 py-1.5 flex items-center justify-between gap-2 ${
+              rescue.reason === 'open'
+                ? 'bg-[#B07D48]/[0.12] border-[#B07D48]/25 text-[#8F6334]'
+                : 'bg-[#4A6B82]/[0.10] border-[#4A6B82]/25 text-[#3B596E]'
+            }`}
           >
-            <Clock
-              className={`w-4 h-4 shrink-0 ${
-                rescue.reason === 'open' ? 'text-amber-400' : 'text-sky-400'
-              }`}
-            />
-            <span className="text-xs leading-snug min-w-0">
-              <span className="text-zinc-200">
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              <Clock
+                className={`w-4 h-4 shrink-0 ${
+                  rescue.reason === 'open' ? 'text-[#8F6334]' : 'text-[#3B596E]'
+                }`}
+              />
+              <span className="text-xs leading-snug text-[#1C1917] min-w-0 truncate">
                 {rescue.reason === 'open'
                   ? "Yesterday's OMAD isn't closed"
                   : "Yesterday wasn't logged"}
               </span>
-              {' — '}
-              <span
-                className={`font-semibold underline underline-offset-2 whitespace-nowrap ${
-                  rescue.reason === 'open' ? 'text-amber-300' : 'text-sky-300'
+            </div>
+
+            <div className="flex items-center gap-1 shrink-0">
+              <motion.button
+                type="button"
+                whileTap={tap}
+                transition={snappy}
+                onClick={() => onEditDate(rescue.yesterdayDate)}
+                className={`min-h-[44px] px-3 rounded-full text-xs font-semibold whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F6A58]/50 transition-colors ${
+                  rescue.reason === 'open'
+                    ? 'bg-white/85 border border-[#B07D48]/35 text-[#8F6334] hover:bg-white'
+                    : 'bg-white/85 border border-[#4A6B82]/35 text-[#3B596E] hover:bg-white'
                 }`}
               >
                 Log Yesterday
-              </span>
-            </span>
-          </button>
+              </motion.button>
 
-          <button
-            type="button"
-            onClick={() => setDismissedRescueDate(rescue.yesterdayDate)}
-            aria-label="Dismiss yesterday reminder"
-            className="w-11 h-11 min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-zinc-400 hover:text-zinc-100 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70 transition-transform shrink-0"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      )}
-
-      {/* 2. Hero Countdown Card */}
-      <HeroCountdownCard
-        config={config}
-        summary={summary}
-        onOpenWhatIf={onOpenWhatIf}
-        onApplyRecalibration={onApplyRecalibration}
-        onOpenAnalytics={onOpenAnalytics}
-      />
-
-      {/* 3. Live OMAD Budget Strip (Reacts in real time to Evening draft) */}
-      <section
-        aria-label="Live OMAD Budget"
-        className="card-elevated rounded-2xl p-3 space-y-2"
-      >
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <span
-              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                isClosedView
-                  ? 'bg-emerald-400'
-                  : isTargetingYesterday
-                    ? 'bg-amber-400 animate-pulse'
-                    : 'bg-teal-400 animate-pulse'
-              }`}
-            />
-            <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-zinc-400 truncate">
-              {isTargetingYesterday
-                ? 'Live OMAD Budget · Yesterday'
-                : isClosedView
-                  ? "Today's OMAD Budget"
-                  : 'Live OMAD Budget'}
-            </span>
-          </div>
-
-          <span className="text-[11px] font-medium text-zinc-500 tabular-nums whitespace-nowrap shrink-0">
-            TEF {Math.round(liveBudget.tefRate * 100)}%
-            {liveBudget.activityKcal > 0
-              ? ` · +${liveBudget.activityKcal.toLocaleString()} act`
-              : ''}
-            {liveBudget.stepAdjKcal !== 0
-              ? ` · ${liveBudget.stepAdjKcal > 0 ? '+' : ''}${liveBudget.stepAdjKcal} step`
-              : ''}
-          </span>
-        </div>
-
-        <div className="grid grid-cols-2 gap-2">
-          <div className="rounded-xl bg-[#0D0D11] border border-[#22222C] px-2.5 min-[360px]:px-3 py-2 min-w-0">
-            <div className="text-[10px] font-medium uppercase tracking-[0.06em] text-zinc-500 truncate">
-              {isTargetingYesterday ? 'Est. Burn (Yest.)' : 'Est. Burn Today'}
+              <motion.button
+                type="button"
+                whileTap={tap}
+                transition={snappy}
+                onClick={() => setDismissedRescueDate(rescue.yesterdayDate)}
+                aria-label="Dismiss yesterday reminder"
+                className="w-11 h-11 min-h-[44px] min-w-[44px] rounded-full flex items-center justify-center text-[#57534E] hover:text-[#1C1917] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F6A58]/50 shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </motion.button>
             </div>
-            <div className="text-base min-[360px]:text-lg font-semibold text-zinc-100 tabular-nums leading-tight mt-0.5 truncate">
-              {estBurnDisplay.toLocaleString()}{' '}
-              <span className="text-xs font-medium text-zinc-500">kcal</span>
-            </div>
-            <div className="text-[10px] text-zinc-500 tabular-nums mt-0.5 truncate">
-              Base {baseBurnForBudget.toLocaleString()}
-              {liveBudget.activityKcal + liveBudget.stepAdjKcal !== 0
-                ? ` ${liveBudget.activityKcal + liveBudget.stepAdjKcal > 0 ? '+' : ''}${(
-                    liveBudget.activityKcal + liveBudget.stepAdjKcal
-                  ).toLocaleString()} move`
-                : ' · rest'}
-            </div>
-          </div>
-
-          <div className="rounded-xl bg-[#0D0D11] border border-teal-500/25 px-2.5 min-[360px]:px-3 py-2 min-w-0">
-            <div className="text-[10px] font-medium uppercase tracking-[0.06em] text-teal-400/90 truncate">
-              Target Dinner
-            </div>
-            <div className="text-base min-[360px]:text-lg font-semibold text-teal-300 tabular-nums leading-tight mt-0.5 truncate">
-              {liveBudget.targetDinnerKcal.toLocaleString()}{' '}
-              <span className="text-xs font-medium text-teal-400/70">kcal</span>
-            </div>
-            <div className="text-[10px] text-zinc-500 tabular-nums mt-0.5 truncate">
-              {effectivePlannedDeficit > 0
-                ? `For -${effectivePlannedDeficit.toLocaleString()} deficit`
-                : 'Refeed · maintenance'}
-            </div>
-          </div>
-        </div>
-
-        {/* Live Projected Deficit Badge once dinner calories are entered (including 0 kcal water fast) */}
-        {hasIntake && projectedDeficit !== null && (
-          <div
-            className={`rounded-xl border px-3 py-2 flex items-center justify-between gap-2 ${deficitBadgeClass}`}
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <span className={`w-2 h-2 rounded-full shrink-0 ${deficitDotClass}`} />
-              <span className="text-xs font-medium truncate">{deficitPrefix}</span>
-            </div>
-            <span className="text-sm font-semibold tabular-nums whitespace-nowrap">
-              {deficitValueText}
-            </span>
           </div>
         )}
-      </section>
 
-      {/* 4. Step 1: Morning Check-In Card */}
-      <MorningCheckInCard
-        todayEntry={todayEntry}
-        defaultWeightKg={defaultWeightKg}
-        onSaveMorning={onSaveMorning}
-      />
+        {/* 2. Spatial Hero Balance + 4 Circular Ceramic Quick Actions */}
+        <HeroCountdownCard
+          config={config}
+          summary={summary}
+          heroScale={heroScale}
+          heroOpacity={heroOpacity}
+          heroY={heroY}
+          onQuickWeighIn={handleQuickWeighIn}
+          onQuickLogOmad={handleQuickLogOmad}
+          onOpenWhatIf={onOpenWhatIf}
+          onOpenSetup={onOpenSetup}
+          onApplyRecalibration={onApplyRecalibration}
+          onOpenAnalytics={onOpenAnalytics}
+        />
 
-      {/* 5. Step 2: Evening OMAD Close-Out Card */}
-      <EveningOmadCard
-        config={config}
-        targetEntry={activeEveningEntry}
-        targetMetrics={targetMetrics}
-        currentPhase={effectivePhase}
-        draft={eveningDraft}
-        liveBudget={liveBudget}
-        isEditing={isEditingEvening}
-        showLateNightSwitch={showLateNightSwitch}
-        loggingTarget={loggingTarget}
-        yesterdayDateLabel={yesterdayDateLabel}
-        onChangeLoggingTarget={(nextTarget) => {
-          setLoggingTarget(nextTarget);
-          setIsEditingEvening(false);
-        }}
-        onChangeDraft={setEveningDraft}
-        onStartEdit={() => {
-          setEveningDraft(buildEveningDraft(activeEveningEntry));
-          setIsEditingEvening(true);
-        }}
-        onCancelEdit={() => {
-          setEveningDraft(buildEveningDraft(activeEveningEntry));
-          setIsEditingEvening(false);
-        }}
-        onSaveEvening={handleSaveEveningWrapped}
-      />
+        {/* 3. Live OMAD Budget Ceramic Card */}
+        <section
+          aria-label="Live OMAD Budget"
+          className="revolut-card p-4 min-[360px]:p-5 space-y-3"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  isClosedView
+                    ? 'bg-[#3F6A58]'
+                    : isTargetingYesterday
+                      ? 'bg-[#B07D48] animate-pulse'
+                      : 'bg-[#3F6A58] animate-pulse'
+                }`}
+              />
+              <span className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[#57534E] truncate">
+                {isTargetingYesterday
+                  ? 'Live OMAD Budget · Yesterday'
+                  : isClosedView
+                    ? "Today's OMAD Budget"
+                    : 'Live OMAD Budget'}
+              </span>
+            </div>
+
+            <span className="text-[11px] font-medium text-[#78716C] tabular-nums whitespace-nowrap shrink-0">
+              TEF {Math.round(liveBudget.tefRate * 100)}%
+              {liveBudget.activityKcal > 0
+                ? ` · +${liveBudget.activityKcal.toLocaleString()} act`
+                : ''}
+              {liveBudget.stepAdjKcal !== 0
+                ? ` · ${liveBudget.stepAdjKcal > 0 ? '+' : ''}${liveBudget.stepAdjKcal} step`
+                : ''}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="revolut-tile px-3 min-[360px]:px-3.5 py-3 min-w-0">
+              <div className="text-[10px] font-medium uppercase tracking-[0.06em] text-[#78716C] truncate">
+                {isTargetingYesterday ? 'Est. Burn (Yest.)' : 'Est. Burn Today'}
+              </div>
+              <div className="text-lg font-bold text-[#1C1917] tabular-nums leading-tight mt-1 truncate">
+                <AnimatedNumber value={estBurnDisplay} />{' '}
+                <span className="text-xs font-medium text-[#78716C]">kcal</span>
+              </div>
+              <div className="text-[10px] text-[#78716C] tabular-nums mt-1 truncate">
+                Base {baseBurnForBudget.toLocaleString()}
+                {liveBudget.activityKcal + liveBudget.stepAdjKcal !== 0
+                  ? ` ${liveBudget.activityKcal + liveBudget.stepAdjKcal > 0 ? '+' : ''}${(
+                      liveBudget.activityKcal + liveBudget.stepAdjKcal
+                    ).toLocaleString()} move`
+                  : ' · rest'}
+              </div>
+            </div>
+
+            <div className="revolut-tile border-[#3F6A58]/20 px-3 min-[360px]:px-3.5 py-3 min-w-0">
+              <div className="text-[10px] font-medium uppercase tracking-[0.06em] text-[#2F5445] truncate">
+                Target Dinner
+              </div>
+              <div className="text-lg font-bold text-[#2F5445] tabular-nums leading-tight mt-1 truncate">
+                <AnimatedNumber value={liveBudget.targetDinnerKcal} />{' '}
+                <span className="text-xs font-medium text-[#3F6A58]">kcal</span>
+              </div>
+              <div className="text-[10px] text-[#78716C] tabular-nums mt-1 truncate">
+                {effectivePlannedDeficit > 0
+                  ? `For -${effectivePlannedDeficit.toLocaleString()} deficit`
+                  : 'Refeed · maintenance'}
+              </div>
+            </div>
+          </div>
+
+          {/* Live Projected Deficit Badge once dinner calories are entered (including 0 kcal water fast) */}
+          {hasIntake && projectedDeficit !== null && (
+            <div
+              className={`rounded-2xl border px-3.5 py-2.5 flex items-center justify-between gap-2 ${deficitBadgeClass}`}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <span className={`w-2 h-2 rounded-full shrink-0 ${deficitDotClass}`} />
+                <span className="text-xs font-medium truncate">{deficitPrefix}</span>
+              </div>
+              <span className="text-sm font-semibold tabular-nums whitespace-nowrap">
+                {deficitSignPrefix}
+                <AnimatedNumber value={Math.abs(projectedDeficit)} /> kcal
+              </span>
+            </div>
+          )}
+        </section>
+
+        {/* 4. Step 1: Morning Check-In Card */}
+        <div ref={morningSectionRef} className="scroll-mt-20">
+          <MorningCheckInCard
+            todayEntry={todayEntry}
+            defaultWeightKg={defaultWeightKg}
+            editRequestCount={morningEditCount}
+            onSaveMorning={onSaveMorning}
+          />
+        </div>
+
+        {/* 5. Step 2: Evening OMAD Close-Out Card */}
+        <div ref={eveningSectionRef} className="scroll-mt-20">
+          <EveningOmadCard
+            config={config}
+            targetEntry={activeEveningEntry}
+            targetMetrics={targetMetrics}
+            currentPhase={effectivePhase}
+            draft={eveningDraft}
+            liveBudget={liveBudget}
+            isEditing={isEditingEvening}
+            showLateNightSwitch={showLateNightSwitch}
+            loggingTarget={loggingTarget}
+            yesterdayDateLabel={yesterdayDateLabel}
+            onChangeLoggingTarget={(nextTarget) => {
+              setLoggingTarget(nextTarget);
+              setIsEditingEvening(false);
+            }}
+            onChangeDraft={setEveningDraft}
+            onStartEdit={() => {
+              setEveningDraft(buildEveningDraft(activeEveningEntry));
+              setIsEditingEvening(true);
+            }}
+            onCancelEdit={() => {
+              setEveningDraft(buildEveningDraft(activeEveningEntry));
+              setIsEditingEvening(false);
+            }}
+            onSaveEvening={handleSaveEveningWrapped}
+          />
+        </div>
+      </div>
     </div>
   );
 }

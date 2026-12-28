@@ -81,7 +81,6 @@ export interface AppData {
   version: number;
   config: UserConfig;
   entries: Record<string, DayEntry>; // keyed by YYYY-MM-DD
-  isDemoData?: boolean;
   lastBackupAt?: string;
 }
 
@@ -145,8 +144,10 @@ export interface RecalibrationAdvice {
   liveTdeeKcal: number | null;
   avgEstBurnKcal: number | null;
   rawDeltaKcal: number | null;
-  suggestedAdjustmentKcal: number | null; // capped to [-100, +100]
+  suggestedAdjustmentKcal: number | null; // capped to [-100, +100] and clamped to BMR floor
   shouldPrompt: boolean;
+  minBaseBurnKcal: number;
+  atPhysiologicalFloor: boolean;
 }
 
 export interface PlannedBurndownPoint {

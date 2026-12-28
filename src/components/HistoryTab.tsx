@@ -1,9 +1,9 @@
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   CalendarDays,
   CalendarPlus,
   ChevronRight,
   Flame,
-  Sparkles,
   X,
 } from 'lucide-react';
 import { useState } from 'react';
@@ -15,6 +15,7 @@ import type {
   StepTier,
   UserConfig,
 } from '../types';
+import { CARD_REVEAL_VIEWPORT, useMotionPresets } from '../ui/motion';
 import { addDays, formatShortDate } from '../utils/dates';
 
 export interface HistoryTabProps {
@@ -22,21 +23,20 @@ export interface HistoryTabProps {
   summary: CutSummary;
   entries: Record<string, DayEntry>;
   onSelectDay: (date: string) => void;
-  onLoadDemo: () => void;
 }
 
 const PHASE_STYLES: Record<CutPhase, { label: string; className: string }> = {
   sprint: {
     label: 'Sprint',
-    className: 'bg-teal-500/12 text-teal-300 border-teal-500/25',
+    className: 'bg-[#4A6B82]/[0.10] text-[#3B596E] border-[#4A6B82]/25',
   },
   refeed: {
     label: 'Refeed',
-    className: 'bg-amber-500/12 text-amber-300 border-amber-500/25',
+    className: 'bg-[#B07D48]/[0.12] text-[#8F6334] border-[#B07D48]/25',
   },
   moderate: {
     label: 'Moderate',
-    className: 'bg-sky-500/12 text-sky-300 border-sky-500/25',
+    className: 'bg-[#3F6A58]/[0.10] text-[#2F5445] border-[#3F6A58]/25',
   },
 };
 
@@ -47,17 +47,19 @@ const STEP_TIER_BADGE: Record<Exclude<StepTier, 'normal'>, string> = {
 };
 
 function getBiofeedbackDotClass(score: number): string {
-  if (score >= 4) return 'bg-emerald-400';
-  if (score === 3) return 'bg-zinc-400';
-  if (score === 2) return 'bg-amber-400';
-  return 'bg-rose-400';
+  if (score >= 5) return 'bg-[#3F6A58]';
+  if (score === 4) return 'bg-[#7E9F8F]';
+  if (score === 3) return 'bg-[#A8A29E]';
+  if (score === 2) return 'bg-[#C08A52]';
+  return 'bg-[#A85549]';
 }
 
 function getHungerDotClass(score: number): string {
-  if (score <= 2) return 'bg-emerald-400';
-  if (score === 3) return 'bg-zinc-400';
-  if (score === 4) return 'bg-amber-400';
-  return 'bg-rose-400';
+  if (score <= 1) return 'bg-[#3F6A58]';
+  if (score === 2) return 'bg-[#7E9F8F]';
+  if (score === 3) return 'bg-[#A8A29E]';
+  if (score === 4) return 'bg-[#C08A52]';
+  return 'bg-[#A85549]';
 }
 
 function formatDeficitDisplay(day: ComputedDayMetrics): {
@@ -68,7 +70,7 @@ function formatDeficitDisplay(day: ComputedDayMetrics): {
   if (day.status !== 'closed' || day.deficitKcal === null) {
     return {
       text: 'Pending',
-      className: 'text-zinc-500',
+      className: 'text-[#78716C]',
     };
   }
 
@@ -84,27 +86,27 @@ function formatDeficitDisplay(day: ComputedDayMetrics): {
     return {
       text: 'Refeed',
       subtext: signed,
-      className: 'text-amber-400',
+      className: 'text-[#8F6334]',
     };
   }
 
   if (rounded > 0) {
     return {
       text: `-${rounded.toLocaleString()} kcal`,
-      className: 'text-teal-400',
+      className: 'text-[#2F5445]',
     };
   }
 
   if (rounded < 0) {
     return {
       text: `+${Math.abs(rounded).toLocaleString()} kcal`,
-      className: 'text-rose-400',
+      className: 'text-[#96463B]',
     };
   }
 
   return {
     text: '0 kcal',
-    className: 'text-amber-300',
+    className: 'text-[#8F6334]',
   };
 }
 
@@ -153,8 +155,8 @@ export function HistoryTab({
   summary,
   entries,
   onSelectDay,
-  onLoadDemo,
 }: HistoryTabProps) {
+  const { snappy, smooth, tap, cardInitial, cardWhileInView } = useMotionPresets();
   const yesterdayIso = addDays(summary.todayDate, -1);
   const [showBackfill, setShowBackfill] = useState(false);
   const [backfillDate, setBackfillDate] = useState<string>(yesterdayIso);
@@ -191,25 +193,27 @@ export function HistoryTab({
   return (
     <div className="w-full pb-4 space-y-4">
       {/* Frosted-glass sticky top header */}
-      <header className="sticky top-0 z-20 -mx-4 px-4 py-2.5 backdrop-blur-md bg-[#09090B]/80 border-b border-[#23232B]/60 flex items-center justify-between gap-2">
+      <header className="sticky top-0 z-20 -mx-4 px-4 py-2.5 backdrop-blur-xl bg-[#F6F5F1]/82 border-b border-[#1C1917]/[0.07] flex items-center justify-between gap-2">
         <div className="min-w-0">
-          <h1 className="text-xl font-semibold tracking-tight text-zinc-100 leading-tight">
+          <h1 className="text-xl font-bold tracking-tight text-[#1C1917] leading-tight">
             History
           </h1>
-          <p className="text-xs text-zinc-400 mt-0.5 truncate">
+          <p className="text-xs text-[#78716C] mt-0.5 truncate">
             Tap any day to edit AM &amp; PM
           </p>
         </div>
-        <button
+        <motion.button
           type="button"
+          whileTap={tap}
+          transition={snappy}
           onClick={() => {
             setBackfillDate(yesterdayIso);
             setShowBackfill((prev) => !prev);
           }}
-          className={`shrink-0 inline-flex items-center gap-1.5 min-h-[44px] px-2.5 min-[360px]:px-3 rounded-xl border text-xs font-semibold transition-transform transition-colors active:scale-[0.97] whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70 ${
+          className={`shrink-0 inline-flex items-center gap-1.5 min-h-[44px] px-3.5 rounded-full text-xs font-semibold transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F6A58]/45 ${
             showBackfill
-              ? 'bg-teal-500/15 border-teal-500/40 text-teal-300'
-              : 'bg-[#121216] border-[#262630] text-zinc-200 hover:border-zinc-700'
+              ? 'bg-[#3F6A58]/[0.12] border border-[#3F6A58]/30 text-[#2F5445]'
+              : 'revolut-pill-well text-[#1C1917]'
           }`}
         >
           {showBackfill ? (
@@ -219,68 +223,80 @@ export function HistoryTab({
             </>
           ) : (
             <>
-              <CalendarPlus className="w-3.5 h-3.5 text-teal-400" />
+              <CalendarPlus className="w-3.5 h-3.5 text-[#3F6A58]" />
               Log Past Day
             </>
           )}
-        </button>
+        </motion.button>
       </header>
 
       {/* Inline Past-Day Backfill Picker */}
-      {showBackfill && (
-        <section
-          aria-label="Log a past day"
-          className="card-surface rounded-2xl p-3.5 space-y-2.5"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <label
-              htmlFor="history-backfill-date"
-              className="text-xs font-semibold text-zinc-200"
-            >
-              Select Past Date (up to {formatShortDate(yesterdayIso)})
-            </label>
-          </div>
-          <div className="grid grid-cols-[1fr_auto] gap-2 items-center">
-            <input
-              id="history-backfill-date"
-              type="date"
-              max={yesterdayIso}
-              value={backfillDate}
-              onChange={(e) => setBackfillDate(e.target.value)}
-              className="h-11 w-full min-w-0 appearance-none rounded-xl bg-[#0D0D11] border border-[#282833] px-2.5 min-[360px]:px-3 text-base font-semibold text-zinc-100 tabular-nums focus:outline-none focus:border-teal-400/70 focus:ring-2 focus:ring-teal-500/20"
-            />
-            <button
-              type="button"
-              disabled={!backfillValid}
-              onClick={handleOpenBackfill}
-              className="min-h-[44px] px-3.5 min-[360px]:px-4 rounded-xl bg-teal-400 text-zinc-950 text-xs font-semibold disabled:opacity-40 disabled:cursor-not-allowed hover:bg-teal-300 active:scale-[0.97] transition-transform transition-colors whitespace-nowrap"
-            >
-              {backfillAlreadyLogged ? 'Edit Day' : 'Log Day'}
-            </button>
-          </div>
-          <p className="text-[11px] text-zinc-400">
-            {!backfillValid
-              ? 'Choose a date before today.'
-              : backfillAlreadyLogged
-                ? `${formatShortDate(backfillDate)} already has a log — opens in editor.`
-                : `Creates a new ledger entry for ${formatShortDate(backfillDate)}.`}
-          </p>
-        </section>
-      )}
+      <AnimatePresence initial={false}>
+        {showBackfill && (
+          <motion.section
+            aria-label="Log a past day"
+            initial={{ opacity: 0, y: -8, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -6, scale: 0.98 }}
+            transition={smooth}
+            className="revolut-card p-4 space-y-2.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="history-backfill-date"
+                className="text-xs font-semibold text-[#1C1917]"
+              >
+                Select Past Date (up to {formatShortDate(yesterdayIso)})
+              </label>
+            </div>
+            <div className="grid grid-cols-[1fr_auto] gap-2 items-center">
+              <input
+                id="history-backfill-date"
+                type="date"
+                max={yesterdayIso}
+                value={backfillDate}
+                onChange={(e) => setBackfillDate(e.target.value)}
+                className="h-11 w-full min-w-0 appearance-none rounded-[16px] bg-white/80 border border-[#1C1917]/[0.10] px-3 text-base font-semibold text-[#1C1917] tabular-nums focus:outline-none focus:border-[#3F6A58] focus:ring-2 focus:ring-[#3F6A58]/20"
+              />
+              <motion.button
+                type="button"
+                whileTap={tap}
+                transition={snappy}
+                disabled={!backfillValid}
+                onClick={handleOpenBackfill}
+                className="min-h-[44px] px-4 rounded-full bg-[#1C1917] text-[#FAF9F6] text-xs font-semibold disabled:bg-[#E7E3DA] disabled:text-[#A8A29E] disabled:cursor-not-allowed hover:bg-[#292524] transition-colors whitespace-nowrap"
+              >
+                {backfillAlreadyLogged ? 'Edit Day' : 'Log Day'}
+              </motion.button>
+            </div>
+            <p className="text-[11px] text-[#78716C]">
+              {!backfillValid
+                ? 'Choose a date before today.'
+                : backfillAlreadyLogged
+                  ? `${formatShortDate(backfillDate)} already has a log — opens in editor.`
+                  : `Creates a new ledger entry for ${formatShortDate(backfillDate)}.`}
+            </p>
+          </motion.section>
+        )}
+      </AnimatePresence>
 
-      {/* Top summary bar */}
-      <section
+      {/* Top summary KPI block */}
+      <motion.section
         aria-label="History summary metrics"
-        className="card-surface rounded-2xl p-3 min-[360px]:p-3.5 grid grid-cols-3 divide-x divide-[#23232B]"
+        initial={cardInitial}
+        whileInView={cardWhileInView}
+        viewport={CARD_REVEAL_VIEWPORT}
+        transition={smooth}
+        className="revolut-card p-3.5 min-[360px]:p-4 grid grid-cols-3 gap-2"
       >
-        <div className="pr-2 min-[360px]:pr-2.5 min-w-0">
-          <div className="text-[10px] min-[360px]:text-[11px] font-medium text-zinc-500 truncate">
+        <div className="revolut-tile p-2.5 min-w-0">
+          <div className="text-[10px] min-[360px]:text-[11px] font-medium text-[#78716C] truncate">
             Closed Days
           </div>
-          <div className="mt-1 text-base min-[360px]:text-lg font-semibold tracking-tight text-zinc-100 tabular-nums">
+          <div className="mt-1 text-base min-[360px]:text-lg font-bold tracking-tight text-[#1C1917] tabular-nums">
             {summary.closedDaysCount}
           </div>
-          <div className="text-[10px] min-[360px]:text-[11px] text-zinc-500 tabular-nums truncate">
+          <div className="text-[10px] text-[#78716C] tabular-nums truncate">
             {loggedDays.length === 0
               ? 'No entries'
               : loggedDays.length > summary.closedDaysCount
@@ -289,21 +305,21 @@ export function HistoryTab({
           </div>
         </div>
 
-        <div className="px-2 min-[360px]:px-2.5 min-w-0">
-          <div className="text-[10px] min-[360px]:text-[11px] font-medium text-zinc-500 truncate">
+        <div className="revolut-tile p-2.5 min-w-0">
+          <div className="text-[10px] min-[360px]:text-[11px] font-medium text-[#78716C] truncate">
             {avgDeficitKcal !== null && avgDeficitKcal < 0
               ? 'Avg Surplus'
               : 'Avg Deficit'}
           </div>
           <div
-            className={`mt-1 text-base min-[360px]:text-lg font-semibold tracking-tight tabular-nums ${
+            className={`mt-1 text-base min-[360px]:text-lg font-bold tracking-tight tabular-nums ${
               avgDeficitKcal === null
-                ? 'text-zinc-500'
+                ? 'text-[#A8A29E]'
                 : avgDeficitKcal > 0
-                  ? 'text-teal-400'
+                  ? 'text-[#2F5445]'
                   : avgDeficitKcal < 0
-                    ? 'text-rose-400'
-                    : 'text-amber-400'
+                    ? 'text-[#96463B]'
+                    : 'text-[#8F6334]'
             }`}
           >
             {avgDeficitKcal === null
@@ -314,54 +330,51 @@ export function HistoryTab({
                   ? `+${Math.abs(avgDeficitKcal).toLocaleString()}`
                   : '0'}
           </div>
-          <div className="text-[10px] min-[360px]:text-[11px] text-zinc-500 tabular-nums truncate">
+          <div className="text-[10px] text-[#78716C] tabular-nums truncate">
             kcal / day
           </div>
         </div>
 
-        <div className="pl-2 min-[360px]:pl-2.5 min-w-0">
-          <div className="text-[10px] min-[360px]:text-[11px] font-medium text-zinc-500 truncate">
+        <div className="revolut-tile p-2.5 min-w-0">
+          <div className="text-[10px] min-[360px]:text-[11px] font-medium text-[#78716C] truncate">
             Protein {config.proteinTargetGrams}g+
           </div>
-          <div className="mt-1 text-base min-[360px]:text-lg font-semibold tracking-tight text-emerald-400 tabular-nums">
+          <div className="mt-1 text-base min-[360px]:text-lg font-bold tracking-tight text-[#2F5445] tabular-nums">
             {summary.proteinHitRatePct !== null
               ? `${Math.round(summary.proteinHitRatePct)}%`
               : '—'}
           </div>
-          <div className="text-[10px] min-[360px]:text-[11px] text-zinc-500 tabular-nums truncate">
+          <div className="text-[10px] text-[#78716C] tabular-nums truncate">
             {closedDays.length > 0
               ? `${proteinHits}/${closedDays.length} days`
               : 'No closed days'}
           </div>
         </div>
-      </section>
+      </motion.section>
 
-      {/* Empty state or Reverse-chronological day list */}
+      {/* Calm Scandinavian empty state OR Reverse-chronological day list */}
       {loggedDays.length === 0 ? (
-        <section className="card-surface rounded-2xl p-6 text-center space-y-3.5">
-          <div className="mx-auto w-11 h-11 rounded-2xl bg-zinc-900 border border-[#23232B] flex items-center justify-center text-zinc-400">
+        <motion.section
+          initial={cardInitial}
+          whileInView={cardWhileInView}
+          viewport={CARD_REVEAL_VIEWPORT}
+          transition={smooth}
+          className="revolut-card p-6 text-center space-y-3"
+        >
+          <div className="mx-auto w-12 h-12 rounded-full revolut-pill-well flex items-center justify-center text-[#78716C]">
             <CalendarDays className="w-5 h-5" />
           </div>
           <div className="space-y-1">
-            <h2 className="text-base font-semibold text-zinc-100">
-              No days logged yet
+            <h2 className="text-base font-semibold text-[#1C1917]">
+              No logged days yet
             </h2>
-            <p className="text-xs leading-relaxed text-zinc-400 max-w-[260px] mx-auto">
-              Log your Morning Check-In on Today to start Day 1, or load the 21-day
-              demo cut to explore the full ledger.
+            <p className="text-xs leading-relaxed text-[#57534E] max-w-[260px] mx-auto">
+              Start with your morning weigh-in on Today, or tap Log Past Day above.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onLoadDemo}
-            className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-xl bg-teal-500/15 border border-teal-500/30 text-teal-300 text-sm font-medium hover:bg-teal-500/20 active:scale-[0.97] transition-transform transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70"
-          >
-            <Sparkles className="w-4 h-4" />
-            Load 21-Day Demo Cut
-          </button>
-        </section>
+        </motion.section>
       ) : (
-        <section aria-label="Logged days" className="space-y-2.5">
+        <section aria-label="Logged days" className="space-y-3">
           {loggedDays.map((day) => {
             const phaseStyle = PHASE_STYLES[day.phase];
             const isOpen = day.status === 'open';
@@ -369,58 +382,63 @@ export function HistoryTab({
             const badges = buildBadges(day, config.proteinTargetGrams);
 
             return (
-              <button
+              <motion.button
                 key={day.date}
                 type="button"
+                initial={cardInitial}
+                whileInView={cardWhileInView}
+                viewport={CARD_REVEAL_VIEWPORT}
+                transition={smooth}
+                whileTap={tap}
                 onClick={() => onSelectDay(day.date)}
-                className="w-full text-left card-surface rounded-2xl p-3 min-[360px]:p-3.5 min-h-[44px] space-y-3 hover:border-zinc-700 active:scale-[0.97] transition-transform transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70"
+                className="w-full text-left revolut-card !rounded-[24px] p-3.5 min-[360px]:p-4 min-h-[44px] space-y-3 hover:border-[#1C1917]/[0.14] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F6A58]/45"
               >
                 {/* Top Row: Date + Cut Day + Pills */}
                 <div className="flex items-center justify-between gap-1.5 min-[360px]:gap-2">
                   <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="text-sm font-semibold text-zinc-100 tabular-nums shrink-0">
+                    <span className="text-sm font-semibold text-[#1C1917] tabular-nums shrink-0">
                       {day.cutDay > 0 ? `Day ${day.cutDay}` : 'Pre-cut'}
                     </span>
-                    <span className="text-zinc-600" aria-hidden="true">
+                    <span className="text-[#1C1917]/25" aria-hidden="true">
                       ·
                     </span>
-                    <span className="text-xs font-medium text-zinc-400 truncate">
+                    <span className="text-xs font-medium text-[#57534E] truncate">
                       {formatShortDate(day.date)}
                     </span>
                   </div>
 
                   <div className="flex items-center gap-1 min-[360px]:gap-1.5 shrink-0">
                     <span
-                      className={`inline-flex items-center px-1.5 min-[360px]:px-2 py-0.5 rounded-full text-[10px] font-semibold border ${phaseStyle.className}`}
+                      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border ${phaseStyle.className}`}
                     >
                       {phaseStyle.label}
                     </span>
                     <span
-                      className={`inline-flex items-center gap-1 px-1.5 min-[360px]:px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
                         isOpen
-                          ? 'bg-sky-500/12 text-sky-300 border-sky-500/25'
-                          : 'bg-zinc-800/80 text-zinc-300 border-zinc-700/70'
+                          ? 'bg-[#4A6B82]/[0.10] text-[#3B596E] border-[#4A6B82]/25'
+                          : 'bg-[#1C1917]/[0.05] text-[#57534E] border-[#1C1917]/[0.08]'
                       }`}
                     >
                       <span
                         aria-hidden="true"
                         className={`w-1.5 h-1.5 rounded-full ${
-                          isOpen ? 'bg-sky-400' : 'bg-emerald-400'
+                          isOpen ? 'bg-[#4A6B82]' : 'bg-[#3F6A58]'
                         }`}
                       />
                       {isOpen ? 'Open' : 'Closed'}
                     </span>
-                    <ChevronRight className="w-4 h-4 text-zinc-600 -mr-1" />
+                    <ChevronRight className="w-4 h-4 text-[#A8A29E] -mr-1" />
                   </div>
                 </div>
 
-                {/* Middle Row: Weight / Dinner / Final Deficit */}
+                {/* Middle Row: Weight / Dinner / Final Balance */}
                 <div className="grid grid-cols-3 gap-1.5 min-[360px]:gap-2 pt-0.5">
                   <div className="min-w-0">
-                    <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+                    <div className="text-[10px] uppercase tracking-wider text-[#78716C]">
                       Weight
                     </div>
-                    <div className="mt-0.5 text-[13px] min-[360px]:text-sm font-semibold text-zinc-100 tabular-nums">
+                    <div className="mt-0.5 text-[13px] min-[360px]:text-sm font-semibold text-[#1C1917] tabular-nums">
                       {day.morningWeightKg !== null
                         ? `${day.morningWeightKg.toFixed(1)} kg`
                         : '—'}
@@ -428,14 +446,14 @@ export function HistoryTab({
                   </div>
 
                   <div className="min-w-0">
-                    <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+                    <div className="text-[10px] uppercase tracking-wider text-[#78716C]">
                       Dinner
                     </div>
                     <div
                       className={`mt-0.5 font-semibold tabular-nums truncate ${
                         day.intakeKcal !== null
-                          ? 'text-[13px] min-[360px]:text-sm text-zinc-100'
-                          : 'text-sky-400/90 text-[11px] min-[360px]:text-xs font-medium leading-5'
+                          ? 'text-[13px] min-[360px]:text-sm text-[#1C1917]'
+                          : 'text-[#4A6B82] text-[11px] min-[360px]:text-xs font-medium leading-5'
                       }`}
                     >
                       {day.intakeKcal !== null
@@ -445,7 +463,7 @@ export function HistoryTab({
                   </div>
 
                   <div className="min-w-0 text-right">
-                    <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+                    <div className="text-[10px] uppercase tracking-wider text-[#78716C]">
                       Balance
                     </div>
                     <div
@@ -454,7 +472,7 @@ export function HistoryTab({
                       {deficitInfo.text}
                     </div>
                     {deficitInfo.subtext && (
-                      <div className="text-[10px] text-zinc-500 tabular-nums leading-tight">
+                      <div className="text-[10px] text-[#78716C] tabular-nums leading-tight">
                         {deficitInfo.subtext}
                       </div>
                     )}
@@ -466,9 +484,9 @@ export function HistoryTab({
                   day.preMealHunger !== null ||
                   day.lateCravings ||
                   badges.length > 0) && (
-                  <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[#1D1D24]">
+                  <div className="flex flex-wrap items-center gap-1.5 pt-2.5 border-t border-[#1C1917]/[0.07]">
                     {day.biofeedback !== null && (
-                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#18181F] border border-[#25252F] text-[11px] font-medium text-zinc-300 tabular-nums">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#EDEAE3]/80 border border-[#1C1917]/[0.06] text-[11px] font-medium text-[#57534E] tabular-nums">
                         <span
                           aria-hidden="true"
                           className={`w-1.5 h-1.5 rounded-full ${getBiofeedbackDotClass(day.biofeedback)}`}
@@ -478,7 +496,7 @@ export function HistoryTab({
                     )}
 
                     {day.preMealHunger !== null && (
-                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#18181F] border border-[#25252F] text-[11px] font-medium text-zinc-300 tabular-nums">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#EDEAE3]/80 border border-[#1C1917]/[0.06] text-[11px] font-medium text-[#57534E] tabular-nums">
                         <span
                           aria-hidden="true"
                           className={`w-1.5 h-1.5 rounded-full ${getHungerDotClass(day.preMealHunger)}`}
@@ -488,7 +506,7 @@ export function HistoryTab({
                     )}
 
                     {day.lateCravings && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-500/10 border border-rose-500/25 text-[11px] font-medium text-rose-300">
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#A85549]/[0.10] border border-[#A85549]/25 text-[11px] font-medium text-[#96463B]">
                         <Flame className="w-3 h-3" />
                         Cravings
                       </span>
@@ -497,10 +515,10 @@ export function HistoryTab({
                     {badges.map((badge) => (
                       <span
                         key={badge.key}
-                        className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium border ${
+                        className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium border ${
                           badge.tone === 'protein'
-                            ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300 tabular-nums'
-                            : 'bg-zinc-900 border-[#262630] text-zinc-300'
+                            ? 'bg-[#3F6A58]/[0.10] border-[#3F6A58]/25 text-[#2F5445] tabular-nums'
+                            : 'bg-[#EDEAE3]/70 border-[#1C1917]/[0.06] text-[#57534E]'
                         }`}
                       >
                         {badge.label}
@@ -508,7 +526,7 @@ export function HistoryTab({
                     ))}
                   </div>
                 )}
-              </button>
+              </motion.button>
             );
           })}
         </section>

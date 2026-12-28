@@ -1,8 +1,12 @@
 import { useEffect, useMemo, useState, type JSX } from 'react';
+import { motion } from 'framer-motion';
 import { CalendarClock, Flame, SlidersHorizontal, TrendingDown, X } from 'lucide-react';
 import type { CutSummary, UserConfig } from '../types';
 import { simulateWhatIf } from '../engine/metrics';
 import { formatShortDate } from '../utils/dates';
+import { AnimatedNumber } from '../ui/AnimatedNumber';
+import { GlassBottomSheet } from '../ui/GlassBottomSheet';
+import { useMotionPresets } from '../ui/motion';
 
 export interface WhatIfModalProps {
   isOpen: boolean;
@@ -23,6 +27,7 @@ export function WhatIfModal({
   config,
   onClose,
 }: WhatIfModalProps): JSX.Element | null {
+  const { snappy, tap } = useMotionPresets();
   const [deltaKcal, setDeltaKcal] = useState<number>(DEFAULT_DELTA_KCAL);
   const [sign, setSign] = useState<1 | -1>(1);
   const [magnitudeInput, setMagnitudeInput] = useState<string>(String(DEFAULT_DELTA_KCAL));
@@ -36,30 +41,10 @@ export function WhatIfModal({
     }
   }, [isOpen]);
 
-  // Lock background scroll & support Escape key dismiss
-  useEffect(() => {
-    if (!isOpen) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isOpen, onClose]);
-
   const simulation = useMemo(
     () => simulateWhatIf(summary, deltaKcal),
     [summary, deltaKcal]
   );
-
-  if (!isOpen) return null;
 
   const padelPresetBurn = -Math.abs(config.activities.padel15hKcal || 600);
   const quickChips = [
@@ -103,13 +88,13 @@ export function WhatIfModal({
 
   const deltaDays = simulation.deltaDaysExact;
   let dayBadgeText = '0.0 days';
-  let dayBadgeClass = 'bg-zinc-800/90 border-zinc-700/70 text-zinc-300';
+  let dayBadgeClass = 'bg-[#EDEAE3] border-[#1C1917]/[0.08] text-[#57534E]';
   if (deltaDays !== null && deltaDays > 0) {
     dayBadgeText = `+${deltaDays.toFixed(1)} days`;
-    dayBadgeClass = 'bg-rose-500/15 border-rose-500/35 text-rose-300';
+    dayBadgeClass = 'bg-[#A85549]/[0.10] border-[#A85549]/25 text-[#96463B]';
   } else if (deltaDays !== null && deltaDays < 0) {
     dayBadgeText = `${deltaDays.toFixed(1)} days`;
-    dayBadgeClass = 'bg-teal-500/15 border-teal-500/35 text-teal-300';
+    dayBadgeClass = 'bg-[#3F6A58]/[0.10] border-[#3F6A58]/25 text-[#2F5445]';
   }
 
   let finishComparisonText: string;
@@ -145,271 +130,264 @@ export function WhatIfModal({
   const paceSourceLabel =
     simulation.paceSource === 'rolling7d' ? '7d pace' : 'planned pace';
 
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="what-if-modal-title"
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="w-full max-w-md mx-auto bg-[#121216] border-t sm:border border-[#23232B] rounded-t-3xl sm:rounded-3xl max-h-[90dvh] flex flex-col overflow-hidden shadow-2xl">
-        {/* Centered Top Drag-Handle Cue */}
-        <div className="flex justify-center pt-2.5 pb-1 shrink-0" aria-hidden="true">
-          <div className="w-10 h-1 rounded-full bg-zinc-700" />
+  const sheetHeader = (
+    <div className="flex items-center justify-between gap-2.5 px-5 pt-1 pb-3.5 border-b border-[#1C1917]/[0.07]">
+      <div className="flex items-center gap-2.5 min-w-0">
+        <div className="w-9 h-9 rounded-full revolut-pill-well flex items-center justify-center shrink-0">
+          <SlidersHorizontal className="w-4 h-4 text-[#4A6B82]" />
         </div>
-
-        {/* Sticky Sheet Header */}
-        <div className="flex items-center justify-between gap-2.5 px-4 pt-1 pb-3 border-b border-[#23232B] shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-teal-500/12 border border-teal-500/30 flex items-center justify-center shrink-0">
-              <SlidersHorizontal className="w-4 h-4 text-teal-300" />
-            </div>
-            <div className="min-w-0">
-              <h2
-                id="what-if-modal-title"
-                className="text-base font-semibold tracking-tight text-zinc-100 leading-tight truncate"
-              >
-                What-If Simulator
-              </h2>
-              <p className="text-[11px] text-zinc-400 leading-tight mt-0.5 truncate">
-                Zero-mutation impact preview
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close What-If Simulator"
-            className="shrink-0 w-11 h-11 min-h-[44px] min-w-[44px] rounded-xl bg-zinc-900 border border-[#23232B] flex items-center justify-center text-zinc-400 hover:text-zinc-100 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70 transition-transform"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        {/* Scrollable Sheet Body */}
-        <div className="overflow-y-auto overscroll-contain px-4 pt-3.5 pb-5 safe-bottom space-y-4 flex-1">
-          {/* Quick-Select Chips */}
-          <div className="space-y-1.5">
-            <span className="block text-[11px] font-medium uppercase tracking-[0.06em] text-zinc-500">
-              Quick Scenarios
-            </span>
-            <div className="grid grid-cols-2 min-[380px]:grid-cols-4 gap-1.5">
-              {quickChips.map((chip) => {
-                const isSelected = deltaKcal === chip.delta;
-                const isNeg = chip.delta < 0;
-                return (
-                  <button
-                    key={chip.label}
-                    type="button"
-                    aria-pressed={isSelected}
-                    onClick={() => applyDelta(chip.delta)}
-                    className={`min-h-[48px] min-w-0 px-1.5 py-1.5 rounded-xl border flex flex-col items-center justify-center gap-0.5 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70 transition-transform ${
-                      isSelected
-                        ? isNeg
-                          ? 'bg-teal-500/15 border-teal-500/55 text-teal-200'
-                          : 'bg-rose-500/15 border-rose-500/55 text-rose-200'
-                        : 'bg-[#16161C] border-[#252530] text-zinc-300 hover:bg-[#1C1C24]'
-                    }`}
-                  >
-                    <span
-                      className={`text-xs font-semibold tabular-nums leading-tight ${
-                        isSelected
-                          ? ''
-                          : isNeg
-                            ? 'text-teal-300'
-                            : 'text-rose-300'
-                      }`}
-                    >
-                      {chip.delta > 0
-                        ? `+${chip.delta.toLocaleString()}`
-                        : chip.delta.toLocaleString()}
-                    </span>
-                    <span className="text-[10px] leading-tight text-zinc-400 truncate max-w-full">
-                      {chip.label}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Signed Numeric Input + Range Slider */}
-          <div className="rounded-2xl bg-[#0D0D11] border border-[#22222C] p-3 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <label
-                htmlFor="what-if-kcal-input"
-                className="text-xs font-medium text-zinc-400"
-              >
-                Calorie Delta
-              </label>
-              <span
-                className={`text-xs font-semibold tabular-nums ${
-                  isSurplusDelta
-                    ? 'text-rose-400'
-                    : isDeficitDelta
-                      ? 'text-teal-400'
-                      : 'text-zinc-400'
-                }`}
-              >
-                {deltaKcal > 0
-                  ? `+${deltaKcal.toLocaleString()} kcal intake`
-                  : deltaKcal < 0
-                    ? `${deltaKcal.toLocaleString()} kcal burn`
-                    : '±0 kcal'}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleFlipSign}
-                aria-label={`Toggle calorie delta sign (currently ${sign === 1 ? 'plus surplus' : 'minus burn'})`}
-                className={`min-h-[44px] min-w-[52px] px-2.5 rounded-xl border text-sm font-semibold tabular-nums active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400/70 transition-transform shrink-0 ${
-                  sign === 1
-                    ? 'bg-rose-500/12 border-rose-500/40 text-rose-300'
-                    : 'bg-teal-500/12 border-teal-500/40 text-teal-300'
-                }`}
-              >
-                {sign === 1 ? '+ / −' : '− / +'}
-              </button>
-
-              <div className="flex-1 min-w-0 h-[44px] rounded-xl bg-[#121216] border border-[#272732] focus-within:border-teal-500/60 px-3 flex items-center gap-1.5 transition">
-                <span
-                  aria-hidden="true"
-                  className={`text-base font-semibold tabular-nums shrink-0 ${
-                    deltaKcal === 0
-                      ? 'text-zinc-500'
-                      : sign === 1
-                        ? 'text-rose-400'
-                        : 'text-teal-400'
-                  }`}
-                >
-                  {deltaKcal === 0 ? '±' : sign === 1 ? '+' : '−'}
-                </span>
-                <input
-                  id="what-if-kcal-input"
-                  type="text"
-                  inputMode="numeric"
-                  pattern="[0-9]*"
-                  autoComplete="off"
-                  value={magnitudeInput}
-                  onChange={(e) => handleMagnitudeChange(e.target.value)}
-                  placeholder="0"
-                  className="w-full min-w-0 bg-transparent text-base font-semibold tabular-nums text-zinc-50 placeholder:text-zinc-600 outline-none"
-                />
-                <span className="text-xs font-medium text-zinc-500 shrink-0">kcal</span>
-              </div>
-            </div>
-
-            {/* Smooth Range Slider (-1500 to +2500, step 50) */}
-            <div className="pt-0.5">
-              <input
-                type="range"
-                aria-label="Calorie delta slider"
-                min={SLIDER_MIN}
-                max={SLIDER_MAX}
-                step={SLIDER_STEP}
-                value={sliderValue}
-                onChange={(e) => applyDelta(Number(e.target.value))}
-                className="w-full h-11 accent-teal-400 cursor-pointer"
-              />
-              <div className="flex items-center justify-between text-[10px] font-medium text-zinc-500 tabular-nums -mt-1.5">
-                <span>-1,500</span>
-                <span>0</span>
-                <span>+2,500 kcal</span>
-              </div>
-            </div>
-          </div>
-
-          {/* Live Readouts (Zero Mutation) */}
-          <div className="space-y-2.5">
-            {/* 1. Projected Finish Impact */}
-            <div className="rounded-2xl bg-[#0D0D11] border border-[#22222C] p-3.5 space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <CalendarClock className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                  <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-zinc-400 truncate">
-                    Finish Impact
-                  </span>
-                </div>
-                <span
-                  className={`px-2 py-0.5 rounded-full border text-[11px] font-semibold tabular-nums whitespace-nowrap shrink-0 ${dayBadgeClass}`}
-                >
-                  {dayBadgeText}
-                </span>
-              </div>
-
-              <div className="text-lg font-semibold text-zinc-50 tabular-nums tracking-tight">
-                {finishComparisonText}
-              </div>
-
-              <div className="text-[11px] text-zinc-500 tabular-nums">
-                At {paceSourceLabel} (-{Math.round(simulation.paceUsedKcalPerDay).toLocaleString()}{' '}
-                kcal/day)
-              </div>
-            </div>
-
-            {/* 2. Updated Remaining Debt */}
-            <div className="rounded-2xl bg-[#0D0D11] border border-[#22222C] p-3.5 flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-zinc-400">
-                  <Flame className="w-3.5 h-3.5 text-teal-400 shrink-0" />
-                  <span className="truncate">Updated Remaining Debt</span>
-                </div>
-                <div className="text-sm font-semibold text-zinc-100 tabular-nums mt-1">
-                  {Math.round(simulation.baselineRemainingDebtKcal).toLocaleString()} →{' '}
-                  <span
-                    className={
-                      isSurplusDelta
-                        ? 'text-rose-300'
-                        : isDeficitDelta
-                          ? 'text-teal-300'
-                          : 'text-zinc-100'
-                    }
-                  >
-                    {Math.round(simulation.simulatedRemainingDebtKcal).toLocaleString()} kcal
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {/* 3. 3-Day Neutralization Plan */}
-            <div
-              className={`rounded-2xl border p-3.5 space-y-1 ${
-                isSurplusDelta
-                  ? 'bg-amber-500/[0.07] border-amber-500/25'
-                  : isDeficitDelta
-                    ? 'bg-teal-500/[0.07] border-teal-500/25'
-                    : 'bg-[#0D0D11] border-[#22222C]'
-              }`}
-            >
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-zinc-300">
-                <TrendingDown
-                  className={`w-3.5 h-3.5 shrink-0 ${
-                    isSurplusDelta
-                      ? 'text-amber-400'
-                      : isDeficitDelta
-                        ? 'text-teal-400'
-                        : 'text-zinc-400'
-                  }`}
-                />
-                <span>3-Day Neutralization Plan</span>
-              </div>
-              <p className="text-xs leading-relaxed text-zinc-200 tabular-nums">
-                {neutralizationText}
-              </p>
-            </div>
-          </div>
-
-          <p className="text-[11px] text-center text-zinc-500">
-            Preview only — nothing is saved to your CutLedger log.
+        <div className="min-w-0">
+          <h2 className="text-[16px] font-semibold tracking-tight text-[#1C1917] leading-tight truncate">
+            What-If Simulator
+          </h2>
+          <p className="text-[11px] text-[#78716C] leading-tight mt-0.5 truncate">
+            Zero-mutation impact preview
           </p>
         </div>
       </div>
+
+      <motion.button
+        type="button"
+        whileTap={tap}
+        transition={snappy}
+        onClick={onClose}
+        aria-label="Close What-If Simulator"
+        className="shrink-0 w-11 h-11 min-h-[44px] min-w-[44px] rounded-full revolut-pill-well flex items-center justify-center text-[#57534E] hover:text-[#1C1917] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F6A58]/50"
+      >
+        <X className="w-5 h-5" />
+      </motion.button>
     </div>
+  );
+
+  return (
+    <GlassBottomSheet
+      isOpen={isOpen}
+      onClose={onClose}
+      ariaLabel="What-If Simulator"
+      header={sheetHeader}
+    >
+      <div className="px-5 pt-4 pb-6 space-y-4">
+        {/* Quick-Select Scenario Chips */}
+        <div className="space-y-2">
+          <span className="block text-[11px] font-medium uppercase tracking-[0.06em] text-[#78716C]">
+            Quick Scenarios
+          </span>
+          <div className="grid grid-cols-2 min-[380px]:grid-cols-4 gap-2">
+            {quickChips.map((chip) => {
+              const isSelected = deltaKcal === chip.delta;
+              const isNeg = chip.delta < 0;
+              return (
+                <motion.button
+                  key={chip.label}
+                  type="button"
+                  whileTap={tap}
+                  transition={snappy}
+                  aria-pressed={isSelected}
+                  onClick={() => applyDelta(chip.delta)}
+                  className={`min-h-[50px] min-w-0 px-2 py-1.5 rounded-[18px] border flex flex-col items-center justify-center gap-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F6A58]/50 transition-colors ${
+                    isSelected
+                      ? isNeg
+                        ? 'bg-[#3F6A58]/[0.12] border-[#3F6A58]/35 text-[#2F5445] shadow-sm'
+                        : 'bg-[#A85549]/[0.11] border-[#A85549]/35 text-[#96463B] shadow-sm'
+                      : 'bg-white/75 border-[#1C1917]/[0.09] text-[#1C1917] hover:bg-white'
+                  }`}
+                >
+                  <span
+                    className={`text-xs font-semibold tabular-nums leading-tight ${
+                      isSelected
+                        ? ''
+                        : isNeg
+                          ? 'text-[#2F5445]'
+                          : 'text-[#96463B]'
+                    }`}
+                  >
+                    {chip.delta > 0
+                      ? `+${chip.delta.toLocaleString()}`
+                      : chip.delta.toLocaleString()}
+                  </span>
+                  <span className="text-[10px] leading-tight text-[#78716C] truncate max-w-full">
+                    {chip.label}
+                  </span>
+                </motion.button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Signed Numeric Input + Range Slider */}
+        <div className="revolut-tile p-3.5 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <label
+              htmlFor="what-if-kcal-input"
+              className="text-xs font-medium text-[#57534E]"
+            >
+              Calorie Delta
+            </label>
+            <span
+              className={`text-xs font-semibold tabular-nums ${
+                isSurplusDelta
+                  ? 'text-[#96463B]'
+                  : isDeficitDelta
+                    ? 'text-[#2F5445]'
+                    : 'text-[#57534E]'
+              }`}
+            >
+              {deltaKcal > 0
+                ? `+${deltaKcal.toLocaleString()} kcal intake`
+                : deltaKcal < 0
+                  ? `${deltaKcal.toLocaleString()} kcal burn`
+                  : '±0 kcal'}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <motion.button
+              type="button"
+              whileTap={tap}
+              transition={snappy}
+              onClick={handleFlipSign}
+              aria-label={`Toggle calorie delta sign (currently ${sign === 1 ? 'plus surplus' : 'minus burn'})`}
+              className={`min-h-[44px] min-w-[54px] px-3 rounded-full border text-sm font-semibold tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F6A58]/50 shrink-0 transition-colors ${
+                sign === 1
+                  ? 'bg-[#A85549]/[0.10] border-[#A85549]/30 text-[#96463B]'
+                  : 'bg-[#3F6A58]/[0.10] border-[#3F6A58]/30 text-[#2F5445]'
+              }`}
+            >
+              {sign === 1 ? '+ / −' : '− / +'}
+            </motion.button>
+
+            <div className="flex-1 min-w-0 h-[44px] rounded-2xl bg-white/80 border border-[#1C1917]/[0.10] focus-within:border-[#3F6A58]/55 px-3 flex items-center gap-1.5 transition-colors">
+              <span
+                aria-hidden="true"
+                className={`text-base font-semibold tabular-nums shrink-0 ${
+                  deltaKcal === 0
+                    ? 'text-[#78716C]'
+                    : sign === 1
+                      ? 'text-[#96463B]'
+                      : 'text-[#2F5445]'
+                }`}
+              >
+                {deltaKcal === 0 ? '±' : sign === 1 ? '+' : '−'}
+              </span>
+              <input
+                id="what-if-kcal-input"
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                autoComplete="off"
+                value={magnitudeInput}
+                onChange={(e) => handleMagnitudeChange(e.target.value)}
+                placeholder="0"
+                className="w-full min-w-0 bg-transparent text-base font-semibold tabular-nums text-[#1C1917] placeholder:text-[#A8A29E] outline-none"
+              />
+              <span className="text-xs font-medium text-[#78716C] shrink-0">kcal</span>
+            </div>
+          </div>
+
+          {/* Smooth Range Slider (-1500 to +2500, step 50) */}
+          <div className="pt-0.5">
+            <input
+              type="range"
+              aria-label="Calorie delta slider"
+              min={SLIDER_MIN}
+              max={SLIDER_MAX}
+              step={SLIDER_STEP}
+              value={sliderValue}
+              onChange={(e) => applyDelta(Number(e.target.value))}
+              className="w-full h-11 accent-[#2F5445] cursor-pointer"
+            />
+            <div className="flex items-center justify-between text-[10px] font-medium text-[#78716C] tabular-nums -mt-1.5">
+              <span>-1,500</span>
+              <span>0</span>
+              <span>+2,500 kcal</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Live Readouts (Zero Mutation) */}
+        <div className="space-y-2.5">
+          {/* 1. Finish Impact */}
+          <div className="revolut-tile p-4 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <CalendarClock className="w-3.5 h-3.5 text-[#4A6B82] shrink-0" />
+                <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E] truncate">
+                  Finish Impact
+                </span>
+              </div>
+              <span
+                className={`px-2.5 py-0.5 rounded-full border text-[11px] font-semibold tabular-nums whitespace-nowrap shrink-0 ${dayBadgeClass}`}
+              >
+                {dayBadgeText}
+              </span>
+            </div>
+
+            <div className="text-lg font-bold text-[#1C1917] tabular-nums tracking-tight">
+              {finishComparisonText}
+            </div>
+
+            <div className="text-[11px] text-[#78716C] tabular-nums">
+              At {paceSourceLabel} (-{Math.round(simulation.paceUsedKcalPerDay).toLocaleString()}{' '}
+              kcal/day)
+            </div>
+          </div>
+
+          {/* 2. Updated Remaining Debt */}
+          <div className="revolut-tile p-4 flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
+                <Flame className="w-3.5 h-3.5 text-[#3F6A58] shrink-0" />
+                <span className="truncate">Updated Remaining Debt</span>
+              </div>
+              <div className="text-[15px] font-semibold text-[#1C1917] tabular-nums mt-1">
+                {Math.round(simulation.baselineRemainingDebtKcal).toLocaleString()} →{' '}
+                <span
+                  className={
+                    isSurplusDelta
+                      ? 'text-[#96463B]'
+                      : isDeficitDelta
+                        ? 'text-[#2F5445]'
+                        : 'text-[#1C1917]'
+                  }
+                >
+                  <AnimatedNumber value={Math.round(simulation.simulatedRemainingDebtKcal)} /> kcal
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* 3. 3-Day Neutralization Plan */}
+          <div
+            className={`rounded-[20px] border p-4 space-y-1 ${
+              isSurplusDelta
+                ? 'bg-[#B07D48]/[0.11] border-[#B07D48]/25'
+                : isDeficitDelta
+                  ? 'bg-[#3F6A58]/[0.10] border-[#3F6A58]/25'
+                  : 'revolut-tile'
+            }`}
+          >
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#57534E]">
+              <TrendingDown
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  isSurplusDelta
+                    ? 'text-[#8F6334]'
+                    : isDeficitDelta
+                      ? 'text-[#2F5445]'
+                      : 'text-[#78716C]'
+                }`}
+              />
+              <span>3-Day Neutralization Plan</span>
+            </div>
+            <p className="text-xs leading-relaxed text-[#1C1917] tabular-nums">
+              {neutralizationText}
+            </p>
+          </div>
+        </div>
+
+        <p className="text-[11px] text-center text-[#78716C]">
+          Preview only — nothing is saved to your CutLedger log.
+        </p>
+      </div>
+    </GlassBottomSheet>
   );
 }

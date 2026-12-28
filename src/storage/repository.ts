@@ -11,7 +11,7 @@ import type {
   StepTier,
   UserConfig,
 } from '../types';
-import { createDefaultConfig } from '../engine/defaults';
+import { computeMinBaseBurnKcal, createDefaultConfig } from '../engine/defaults';
 import { getTodayIso, isValidIsoDate } from '../utils/dates';
 
 const STORAGE_KEY = 'cutledger_app_data_v1';
@@ -82,7 +82,10 @@ function parseRating(value: unknown, field: string): 1 | 2 | 3 | 4 | 5 {
   throw new Error(`Invalid ${field}: expected integer 1–5`);
 }
 
-function validateConfig(raw: unknown): UserConfig {
+function validateConfig(
+  raw: unknown,
+  options: { clampBaseBurnToFloor: boolean },
+): UserConfig {
   if (!isRecord(raw)) {
     throw new Error('Missing or invalid config object');
   }
@@ -108,10 +111,36 @@ function validateConfig(raw: unknown): UserConfig {
     throw new Error('Missing or invalid config.stepTiers object');
   }
 
+  const startWeightKg = requireNumberInRange(raw.startWeightKg, 'config.startWeightKg', 25, 300);
+  const startBodyFatPct = requireNumberInRange(
+    raw.startBodyFatPct,
+    'config.startBodyFatPct',
+    3,
+    65,
+  );
+  const waterDropCapKg = requireNumberInRange(
+    raw.waterDropCapKg,
+    'config.waterDropCapKg',
+    0,
+    10,
+  );
+  const minBaseBurnKcal = computeMinBaseBurnKcal({
+    startWeightKg,
+    startBodyFatPct,
+    waterDropCapKg,
+  });
+  const parsedBaseBurn = requireNumberInRange(raw.baseBurnKcal, 'config.baseBurnKcal', 800, 6000);
+  if (!options.clampBaseBurnToFloor && parsedBaseBurn < minBaseBurnKcal) {
+    throw new Error(
+      `Base Burn (${parsedBaseBurn} kcal) cannot be below your Katch-McArdle BMR floor (${minBaseBurnKcal} kcal).`,
+    );
+  }
+  const baseBurnKcal = Math.max(minBaseBurnKcal, parsedBaseBurn);
+
   return {
     startDate: raw.startDate,
-    startWeightKg: requireNumberInRange(raw.startWeightKg, 'config.startWeightKg', 25, 300),
-    startBodyFatPct: requireNumberInRange(raw.startBodyFatPct, 'config.startBodyFatPct', 3, 65),
+    startWeightKg,
+    startBodyFatPct,
     targetBodyFatPct: requireNumberInRange(
       raw.targetBodyFatPct,
       'config.targetBodyFatPct',
@@ -124,8 +153,8 @@ function validateConfig(raw: unknown): UserConfig {
       0,
       500000,
     ),
-    waterDropCapKg: requireNumberInRange(raw.waterDropCapKg, 'config.waterDropCapKg', 0, 10),
-    baseBurnKcal: requireNumberInRange(raw.baseBurnKcal, 'config.baseBurnKcal', 800, 6000),
+    waterDropCapKg,
+    baseBurnKcal,
     activePhaseMode: raw.activePhaseMode as ActivePhaseMode,
     phases: {
       sprintDays: requireNumberInRange(
@@ -349,7 +378,6 @@ export function createFreshAppData(
     version: APP_DATA_VERSION,
     config,
     entries: {},
-    isDemoData: false,
   };
 }
 
@@ -358,13 +386,15 @@ export function exportAppDataJson(data: AppData): string {
     version: data.version ?? APP_DATA_VERSION,
     config: data.config,
     entries: data.entries,
-    ...(data.isDemoData !== undefined ? { isDemoData: data.isDemoData } : {}),
     ...(data.lastBackupAt !== undefined ? { lastBackupAt: data.lastBackupAt } : {}),
   };
   return JSON.stringify(payload, null, 2);
 }
 
-export function importAppDataJson(raw: string): AppData {
+function parseAppDataJson(
+  raw: string,
+  options: { clampBaseBurnToFloor: boolean; rejectLegacyDemo?: boolean },
+): AppData {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -376,7 +406,11 @@ export function importAppDataJson(raw: string): AppData {
     throw new Error('Backup root must be a JSON object');
   }
 
-  const config = validateConfig(parsed.config);
+  if (options.rejectLegacyDemo && parsed.isDemoData === true) {
+    return createFreshAppData();
+  }
+
+  const config = validateConfig(parsed.config, options);
   const entries = validateEntries(parsed.entries);
 
   let lastBackupAt: string | undefined;
@@ -394,19 +428,19 @@ export function importAppDataJson(raw: string): AppData {
     version: APP_DATA_VERSION,
     config,
     entries,
-    isDemoData: Boolean(parsed.isDemoData),
     ...(lastBackupAt !== undefined ? { lastBackupAt } : {}),
   };
 }
 
+export function importAppDataJson(raw: string): AppData {
+  return parseAppDataJson(raw, { clampBaseBurnToFloor: false });
+}
+
 /**
- * Returns true when real user data (>=3 logged entries, non-demo) has never been backed up
+ * Returns true when user data (>=3 logged entries) has never been backed up
  * or lastBackupAt is older than 7 days.
  */
 export function isBackupOverdue(data: AppData, now: Date = new Date()): boolean {
-  if (data.isDemoData) {
-    return false;
-  }
   if (Object.keys(data.entries).length < 3) {
     return false;
   }
@@ -430,7 +464,10 @@ export function loadAppData(): AppData {
     if (!raw) {
       return createFreshAppData();
     }
-    return importAppDataJson(raw);
+    return parseAppDataJson(raw, {
+      clampBaseBurnToFloor: true,
+      rejectLegacyDemo: true,
+    });
   } catch {
     return createFreshAppData();
   }

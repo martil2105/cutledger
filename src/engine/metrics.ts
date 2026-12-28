@@ -19,6 +19,7 @@ import {
   KCAL_PER_KG_FAT,
   calculateSuggestedStartingDebt,
   computeActivityKcal,
+  computeMinBaseBurnKcal,
   computeStepAdjKcal,
   getPhaseForCutDay,
   getPlannedDeficitForPhase,
@@ -774,6 +775,8 @@ export function computeCutSummary(
   const refeedAdvisoryActive = latestDay?.refeedAdvisory ?? false;
 
   // E. Recalibration advice — accounts for already-applied config.baseBurnKcal adjustments
+  // and enforces dynamic Katch-McArdle lean-mass BMR safety floor on downward steps.
+  const minBaseBurnKcal = computeMinBaseBurnKcal(config);
   const unlocked = currentCutDay >= LIVE_TDEE_UNLOCK_DAY;
   let recalibration: RecalibrationAdvice = {
     unlocked,
@@ -784,6 +787,8 @@ export function computeCutSummary(
     rawDeltaKcal: null,
     suggestedAdjustmentKcal: null,
     shouldPrompt: false,
+    minBaseBurnKcal,
+    atPhysiologicalFloor: false,
   };
 
   if (
@@ -797,7 +802,30 @@ export function computeCutSummary(
     const effectiveAvgBurn =
       latestDay.rolling14dAvgEstBurnKcal + (config.baseBurnKcal - avgBaseBurnSnapshot);
     const effectiveDelta = latestDay.liveTdeeKcal - effectiveAvgBurn;
-    const shouldPrompt = Math.abs(effectiveDelta) >= RECALIBRATION_THRESHOLD_KCAL;
+    const meetsThreshold = Math.abs(effectiveDelta) >= RECALIBRATION_THRESHOLD_KCAL;
+    const rawStep = meetsThreshold
+      ? clamp(
+          Math.round(effectiveDelta),
+          -RECALIBRATION_MAX_STEP_KCAL,
+          RECALIBRATION_MAX_STEP_KCAL,
+        )
+      : 0;
+
+    let suggestedAdjustmentKcal: number | null = null;
+    let shouldPrompt = false;
+    let atPhysiologicalFloor = false;
+
+    if (rawStep < 0) {
+      const maxDownwardDrop = Math.max(0, config.baseBurnKcal - minBaseBurnKcal);
+      const clampedStep = -Math.min(Math.abs(rawStep), maxDownwardDrop);
+      atPhysiologicalFloor = maxDownwardDrop < Math.abs(rawStep);
+      suggestedAdjustmentKcal = clampedStep !== 0 ? clampedStep : null;
+      shouldPrompt = clampedStep !== 0;
+    } else if (rawStep > 0) {
+      suggestedAdjustmentKcal = rawStep;
+      shouldPrompt = true;
+      atPhysiologicalFloor = false;
+    }
 
     recalibration = {
       unlocked: true,
@@ -806,14 +834,10 @@ export function computeCutSummary(
       liveTdeeKcal: latestDay.liveTdeeKcal,
       avgEstBurnKcal: effectiveAvgBurn,
       rawDeltaKcal: effectiveDelta,
-      suggestedAdjustmentKcal: shouldPrompt
-        ? clamp(
-            Math.round(effectiveDelta),
-            -RECALIBRATION_MAX_STEP_KCAL,
-            RECALIBRATION_MAX_STEP_KCAL,
-          )
-        : null,
+      suggestedAdjustmentKcal,
       shouldPrompt,
+      minBaseBurnKcal,
+      atPhysiologicalFloor,
     };
   }
 

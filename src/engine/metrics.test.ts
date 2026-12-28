@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ActivitySelection, DayEntry, UserConfig } from '../types';
+import type { ActivitySelection, AppData, CutPhase, DayEntry, StepTier, UserConfig } from '../types';
 import {
   addDays,
   daysBetween,
@@ -16,13 +16,13 @@ import {
   calculateLiveDayBudget,
   calculateSuggestedStartingDebt,
   computeActivityKcal,
+  computeMinBaseBurnKcal,
   computeStepAdjKcal,
   createDefaultConfig,
   getPhaseForCutDay,
   getPlannedDeficitForPhase,
 } from './defaults';
 import { computeCutSummary, computeWaterDropKg, simulateWhatIf } from './metrics';
-import { generate21DayDemoData } from './demoData';
 import {
   createFreshAppData,
   exportAppDataJson,
@@ -31,6 +31,79 @@ import {
   loadAppData,
   saveAppData,
 } from '../storage/repository';
+
+interface CutFixtureDay {
+  dayOffset: number;
+  weightKg: number;
+  biofeedback: 1 | 2 | 3 | 4 | 5;
+  closed: boolean;
+  phase?: CutPhase;
+  preMealHunger?: 1 | 2 | 3 | 4 | 5;
+  lateCravings?: boolean;
+  intakeKcal?: number;
+  activities?: ActivitySelection;
+  stepTier?: StepTier;
+  hitProtein?: boolean;
+}
+
+const CUT_21D_FIXTURE_DAYS: readonly CutFixtureDay[] = [
+  { dayOffset: 0, weightKg: 72.0, biofeedback: 4, closed: true, phase: 'sprint', preMealHunger: 2, lateCravings: false, intakeKcal: 1280, activities: { lifted: true, climbed: 'off', padel: 'off' }, stepTier: 'normal', hitProtein: true },
+  { dayOffset: 1, weightKg: 70.3, biofeedback: 4, closed: true, phase: 'sprint', preMealHunger: 2, lateCravings: false, intakeKcal: 1680, activities: { lifted: false, climbed: 'off', padel: '1.5h' }, stepTier: 'normal', hitProtein: true },
+  { dayOffset: 2, weightKg: 69.7, biofeedback: 4, closed: true, phase: 'sprint', preMealHunger: 3, lateCravings: false, intakeKcal: 1460, activities: { lifted: false, climbed: 'light', padel: 'off' }, stepTier: 'active', hitProtein: true },
+  { dayOffset: 3, weightKg: 69.4, biofeedback: 4, closed: true, phase: 'sprint', preMealHunger: 2, lateCravings: false, intakeKcal: 920, activities: { lifted: false, climbed: 'off', padel: 'off' }, stepTier: 'desk', hitProtein: true },
+  { dayOffset: 4, weightKg: 69.2, biofeedback: 3, closed: true, phase: 'sprint', preMealHunger: 3, lateCravings: false, intakeKcal: 2100, activities: { lifted: true, climbed: 'off', padel: '2h' }, stepTier: 'normal', hitProtein: false },
+  { dayOffset: 5, weightKg: 69.1, biofeedback: 4, closed: true, phase: 'sprint', preMealHunger: 3, lateCravings: false, intakeKcal: 1420, activities: { lifted: false, climbed: 'hard', padel: 'off' }, stepTier: 'normal', hitProtein: true },
+  { dayOffset: 6, weightKg: 69.1, biofeedback: 3, closed: true, phase: 'sprint', preMealHunger: 3, lateCravings: false, intakeKcal: 2280, activities: { lifted: false, climbed: 'off', padel: '3h' }, stepTier: 'huge', hitProtein: true },
+  { dayOffset: 7, weightKg: 69.7, biofeedback: 3, closed: true, phase: 'sprint', preMealHunger: 4, lateCravings: false, intakeKcal: 1080, activities: { lifted: true, climbed: 'off', padel: 'off' }, stepTier: 'normal', hitProtein: true },
+  { dayOffset: 8, weightKg: 69.8, biofeedback: 3, closed: true, phase: 'sprint', preMealHunger: 4, lateCravings: false, intakeKcal: 1350, activities: { lifted: false, climbed: 'hard', padel: 'off' }, stepTier: 'active', hitProtein: true },
+  { dayOffset: 9, weightKg: 69.7, biofeedback: 3, closed: true, phase: 'sprint', preMealHunger: 4, lateCravings: true, intakeKcal: 1650, activities: { lifted: false, climbed: 'off', padel: '2h' }, stepTier: 'normal', hitProtein: true },
+  { dayOffset: 10, weightKg: 69.8, biofeedback: 2, closed: true, phase: 'sprint', preMealHunger: 4, lateCravings: true, intakeKcal: 820, activities: { lifted: false, climbed: 'off', padel: 'off' }, stepTier: 'desk', hitProtein: false },
+  { dayOffset: 11, weightKg: 68.5, biofeedback: 2, closed: true, phase: 'sprint', preMealHunger: 4, lateCravings: true, intakeKcal: 1320, activities: { lifted: true, climbed: 'light', padel: 'off' }, stepTier: 'normal', hitProtein: true },
+  { dayOffset: 12, weightKg: 68.4, biofeedback: 2, closed: true, phase: 'sprint', preMealHunger: 5, lateCravings: true, intakeKcal: 1580, activities: { lifted: false, climbed: 'off', padel: '1.5h' }, stepTier: 'active', hitProtein: true },
+  { dayOffset: 13, weightKg: 68.3, biofeedback: 2, closed: true, phase: 'sprint', preMealHunger: 5, lateCravings: true, intakeKcal: 1050, activities: { lifted: true, climbed: 'off', padel: 'off' }, stepTier: 'normal', hitProtein: true },
+  { dayOffset: 14, weightKg: 69.0, biofeedback: 4, closed: true, phase: 'refeed', preMealHunger: 2, lateCravings: false, intakeKcal: 2600, activities: { lifted: true, climbed: 'off', padel: 'off' }, stepTier: 'normal', hitProtein: true },
+  { dayOffset: 15, weightKg: 69.2, biofeedback: 5, closed: true, phase: 'refeed', preMealHunger: 1, lateCravings: false, intakeKcal: 2520, activities: { lifted: false, climbed: 'light', padel: 'off' }, stepTier: 'desk', hitProtein: true },
+  { dayOffset: 16, weightKg: 69.1, biofeedback: 5, closed: true, phase: 'refeed', preMealHunger: 1, lateCravings: false, intakeKcal: 2500, activities: { lifted: false, climbed: 'off', padel: 'off' }, stepTier: 'active', hitProtein: true },
+  { dayOffset: 17, weightKg: 68.9, biofeedback: 4, closed: true, phase: 'moderate', preMealHunger: 2, lateCravings: false, intakeKcal: 1900, activities: { lifted: true, climbed: 'off', padel: 'off' }, stepTier: 'normal', hitProtein: true },
+  { dayOffset: 18, weightKg: 68.8, biofeedback: 4, closed: true, phase: 'moderate', preMealHunger: 2, lateCravings: false, intakeKcal: 2530, activities: { lifted: false, climbed: 'off', padel: '2h' }, stepTier: 'normal', hitProtein: true },
+  { dayOffset: 19, weightKg: 68.7, biofeedback: 4, closed: true, phase: 'moderate', preMealHunger: 3, lateCravings: false, intakeKcal: 2250, activities: { lifted: false, climbed: 'hard', padel: 'off' }, stepTier: 'active', hitProtein: true },
+  { dayOffset: 20, weightKg: 68.6, biofeedback: 4, closed: false },
+];
+
+function build21DayCutFixture(todayDate: string): AppData {
+  const startDate = addDays(todayDate, -20);
+  const config = createDefaultConfig(startDate);
+  const entries: Record<string, DayEntry> = {};
+
+  for (const row of CUT_21D_FIXTURE_DAYS) {
+    const date = addDays(startDate, row.dayOffset);
+    const morning = {
+      weightKg: row.weightKg,
+      biofeedback: row.biofeedback,
+      loggedAt: `${date}T07:30:00.000Z`,
+    };
+    entries[date] = row.closed
+      ? {
+          date,
+          status: 'closed',
+          morning,
+          evening: {
+            preMealHunger: row.preMealHunger!,
+            lateCravings: row.lateCravings!,
+            intakeKcal: row.intakeKcal!,
+            activities: { ...row.activities! },
+            stepTier: row.stepTier!,
+            hitProtein: row.hitProtein!,
+            baseBurnSnapshot: config.baseBurnKcal,
+            phase: row.phase!,
+            closedAt: `${date}T20:15:00.000Z`,
+          },
+        }
+      : { date, status: 'open', morning };
+  }
+
+  return { version: 1, config, entries };
+}
 
 function makeClosedEntry(
   date: string,
@@ -220,6 +293,39 @@ describe('defaults & live OMAD budget calculations', () => {
     expect(res.fatToLoseKg).toBeCloseTo(4.712, 2);
     expect(res.startingDebtKcal).toBe(Math.round(res.fatToLoseKg * KCAL_PER_KG_FAT));
   });
+
+  it('computes dynamic Katch-McArdle lean-mass BMR floor and scales across body stats', () => {
+    const defaults = createDefaultConfig('2026-12-27');
+    // 72.0 kg, 17.1% BF, 1.2 kg water => 58.488 kg lean => 370 + 21.6 * 58.488 = 1633.34 => 1633
+    expect(computeMinBaseBurnKcal(defaults)).toBe(1633);
+
+    // Larger athlete: 90 kg, 15% BF, 1.5 kg water => 75.0 kg lean => 370 + 21.6 * 75 = 1990
+    expect(
+      computeMinBaseBurnKcal({
+        startWeightKg: 90,
+        startBodyFatPct: 15,
+        waterDropCapKg: 1.5,
+      }),
+    ).toBe(1990);
+
+    // Smaller athlete: 55 kg, 22% BF, 0.8 kg water => 42.1 kg lean => 370 + 21.6 * 42.1 = 1279.36 => 1279
+    expect(
+      computeMinBaseBurnKcal({
+        startWeightKg: 55,
+        startBodyFatPct: 22,
+        waterDropCapKg: 0.8,
+      }),
+    ).toBe(1279);
+
+    // Extreme low lean mass clamps at 1000 kcal floor
+    expect(
+      computeMinBaseBurnKcal({
+        startWeightKg: 35,
+        startBodyFatPct: 45,
+        waterDropCapKg: 2,
+      }),
+    ).toBe(1000);
+  });
 });
 
 describe('water drop curve', () => {
@@ -407,6 +513,62 @@ describe('core metrics formulas (A-J) & edge-case regressions', () => {
     expect(summaryPos.recalibration.shouldPrompt).toBe(true);
     expect(summaryPos.recalibration.rawDeltaKcal!).toBeGreaterThan(150);
     expect(summaryPos.recalibration.suggestedAdjustmentKcal).toBe(100);
+    expect(summaryPos.recalibration.atPhysiologicalFloor).toBe(false);
+  });
+
+  it('enforces dynamic Katch-McArdle BMR floor on downward recalibration while allowing upward steps', () => {
+    const start = '2026-12-01';
+    const baseCfg = createDefaultConfig(start);
+    const floor = computeMinBaseBurnKcal(baseCfg); // 1633 kcal
+
+    // Build 15 closed days with flat 72.0 kg weight and 1300 kcal intake (12% TEF => 156):
+    // liveTdee = 1300, avgEstBurn (at baseBurnSnapshot = 1670) = 1826 => effectiveDelta = -526 (<= -150)
+    const buildFlatEntries = (baseBurn: number) => {
+      const map: Record<string, DayEntry> = {};
+      for (let i = 0; i < 15; i++) {
+        const d = addDays(start, i);
+        map[d] = makeClosedEntry(d, {
+          weightKg: 72.0,
+          intakeKcal: 1300,
+          hitProtein: true,
+          baseBurnSnapshot: baseBurn,
+        });
+      }
+      return map;
+    };
+
+    // 1. Partial downward step clamped cleanly at BMR floor: 1670 -> 1633 (-37 kcal)
+    const partialCfg: UserConfig = { ...baseCfg, baseBurnKcal: 1670 };
+    const partialSummary = computeCutSummary(partialCfg, buildFlatEntries(1670), addDays(start, 14));
+    expect(partialSummary.recalibration.minBaseBurnKcal).toBe(floor);
+    expect(partialSummary.recalibration.shouldPrompt).toBe(true);
+    expect(partialSummary.recalibration.suggestedAdjustmentKcal).toBe(-(1670 - floor)); // -37
+    expect(partialSummary.recalibration.atPhysiologicalFloor).toBe(true);
+
+    // 2. Full downward block once already at BMR floor (1633 kcal): shouldPrompt=false, atPhysiologicalFloor=true
+    const floorCfg: UserConfig = { ...baseCfg, baseBurnKcal: floor };
+    const floorSummary = computeCutSummary(floorCfg, buildFlatEntries(floor), addDays(start, 14));
+    expect(floorSummary.recalibration.minBaseBurnKcal).toBe(floor);
+    expect(floorSummary.recalibration.shouldPrompt).toBe(false);
+    expect(floorSummary.recalibration.suggestedAdjustmentKcal).toBeNull();
+    expect(floorSummary.recalibration.atPhysiologicalFloor).toBe(true);
+    expect(floorSummary.recalibration.rawDeltaKcal!).toBeLessThanOrEqual(-150);
+
+    // 3. Upward recalibration still works cleanly when starting at BMR floor
+    const fastLossEntries: Record<string, DayEntry> = {};
+    for (let i = 0; i < 15; i++) {
+      const d = addDays(start, i);
+      fastLossEntries[d] = makeClosedEntry(d, {
+        weightKg: 72.0 - i * 0.25,
+        intakeKcal: 1600,
+        hitProtein: true,
+        baseBurnSnapshot: floor,
+      });
+    }
+    const upwardSummary = computeCutSummary(floorCfg, fastLossEntries, addDays(start, 14));
+    expect(upwardSummary.recalibration.shouldPrompt).toBe(true);
+    expect(upwardSummary.recalibration.suggestedAdjustmentKcal).toBe(100);
+    expect(upwardSummary.recalibration.atPhysiologicalFloor).toBe(false);
   });
 
   it('triggers Diet Fatigue Radar accurately while preventing false positives on 1-day logs & unlogged gaps', () => {
@@ -542,21 +704,20 @@ describe('core metrics formulas (A-J) & edge-case regressions', () => {
   });
 });
 
-describe('21-day demo dataset & single-tap recalibration dismissal', () => {
+describe('21-day cut fixture & single-tap recalibration dismissal', () => {
   it('meets every narrative, visual-coherence, and mathematical requirement', () => {
     const today = '2026-12-27';
-    const demo = generate21DayDemoData(today);
-    expect(demo.isDemoData).toBe(true);
-    expect(demo.config.startDate).toBe('2026-12-07');
-    expect(Object.keys(demo.entries)).toHaveLength(21);
+    const fixture = build21DayCutFixture(today);
+    expect(fixture.config.startDate).toBe('2026-12-07');
+    expect(Object.keys(fixture.entries)).toHaveLength(21);
 
     // Day 21 (Today) is seeded open with morning logged and evening undefined
-    const day21Entry = demo.entries[today];
+    const day21Entry = fixture.entries[today];
     expect(day21Entry.status).toBe('open');
     expect(day21Entry.morning).toBeDefined();
     expect(day21Entry.evening).toBeUndefined();
 
-    const summary = computeCutSummary(demo.config, demo.entries, today);
+    const summary = computeCutSummary(fixture.config, fixture.entries, today);
     expect(summary.days).toHaveLength(21);
     expect(summary.closedDaysCount).toBe(20);
     expect(summary.currentCutDay).toBe(21);
@@ -625,10 +786,10 @@ describe('21-day demo dataset & single-tap recalibration dismissal', () => {
     // Applying 1-tap -100 kcal recalibration updates config.baseBurnKcal, preserves historical debt,
     // and cleanly dismisses shouldPrompt!
     const recalibratedCfg: UserConfig = {
-      ...demo.config,
-      baseBurnKcal: demo.config.baseBurnKcal + summary.recalibration.suggestedAdjustmentKcal!,
+      ...fixture.config,
+      baseBurnKcal: fixture.config.baseBurnKcal + summary.recalibration.suggestedAdjustmentKcal!,
     };
-    const afterRecal = computeCutSummary(recalibratedCfg, demo.entries, today);
+    const afterRecal = computeCutSummary(recalibratedCfg, fixture.entries, today);
     expect(recalibratedCfg.baseBurnKcal).toBe(1970);
     expect(afterRecal.remainingDebtKcal).toBe(summary.remainingDebtKcal);
     expect(afterRecal.days[19].baseBurnUsed).toBe(2070); // historical snapshot immutable
@@ -749,8 +910,8 @@ describe('v2 gap-safe math, yesterday rescue, What-If simulator, and Cut Intelli
 
   it('simulates What-If social meals, Padel burns, 3-day neutralization, and fallback pace without mutating state', () => {
     const today = '2026-12-27';
-    const demo = generate21DayDemoData(today);
-    const summary = computeCutSummary(demo.config, demo.entries, today);
+    const fixture = build21DayCutFixture(today);
+    const summary = computeCutSummary(fixture.config, fixture.entries, today);
     const beforeDebt = summary.remainingDebtKcal;
 
     // Positive social meal (+1000 kcal)
@@ -925,18 +1086,17 @@ describe('storage repository JSON export/import & SecurityError hardening', () =
     vi.unstubAllGlobals();
   });
 
-  it('roundtrips demo data cleanly and strictly rejects malformed/out-of-range JSON payloads', () => {
-    const demo = generate21DayDemoData('2026-12-27');
-    const serialized = exportAppDataJson(demo);
+  it('roundtrips cut data cleanly and strictly rejects malformed/out-of-range JSON payloads', () => {
+    const fixture = build21DayCutFixture('2026-12-27');
+    const serialized = exportAppDataJson(fixture);
     const restored = importAppDataJson(serialized);
-    expect(restored).toEqual(demo);
+    expect(restored).toEqual(fixture);
 
     const fresh = createFreshAppData('2026-12-27');
     expect(fresh.entries).toEqual({});
-    expect(fresh.isDemoData).toBe(false);
     expect(fresh.config.startDate).toBe('2026-12-27');
 
-    const preserved = createFreshAppData('2026-12-28', { ...demo.config, baseBurnKcal: 1970 });
+    const preserved = createFreshAppData('2026-12-28', { ...fixture.config, baseBurnKcal: 1970 });
     expect(preserved.config.baseBurnKcal).toBe(1970);
     expect(preserved.config.startDate).toBe('2026-12-28');
     expect(preserved.entries).toEqual({});
@@ -945,20 +1105,20 @@ describe('storage repository JSON export/import & SecurityError hardening', () =
     expect(() => importAppDataJson('{not valid json')).toThrow(/Invalid JSON/);
     expect(() => importAppDataJson('{}')).toThrow(/config/);
     expect(() =>
-      importAppDataJson(JSON.stringify({ config: demo.config, entries: 'bad' })),
+      importAppDataJson(JSON.stringify({ config: fixture.config, entries: 'bad' })),
     ).toThrow(/entries/);
 
     // Impossible calendar dates rejected
     expect(() =>
       importAppDataJson(
-        JSON.stringify({ config: { ...demo.config, startDate: '2026-02-31' }, entries: {} }),
+        JSON.stringify({ config: { ...fixture.config, startDate: '2026-02-31' }, entries: {} }),
       ),
     ).toThrow(/startDate/);
     expect(() =>
       importAppDataJson(
         JSON.stringify({
-          config: demo.config,
-          entries: { '2026-13-45': demo.entries['2026-12-27'] },
+          config: fixture.config,
+          entries: { '2026-13-45': fixture.entries['2026-12-27'] },
         }),
       ),
     ).toThrow(/date key/);
@@ -967,24 +1127,34 @@ describe('storage repository JSON export/import & SecurityError hardening', () =
     expect(() =>
       importAppDataJson(
         JSON.stringify({
-          config: { ...demo.config, startingCalorieDebtKcal: -5000 },
+          config: { ...fixture.config, startingCalorieDebtKcal: -5000 },
           entries: {},
         }),
       ),
     ).toThrow(/startingCalorieDebtKcal/);
     expect(() =>
       importAppDataJson(
-        JSON.stringify({ config: { ...demo.config, baseBurnKcal: 0 }, entries: {} }),
+        JSON.stringify({ config: { ...fixture.config, baseBurnKcal: 0 }, entries: {} }),
       ),
     ).toThrow(/baseBurnKcal/);
+    // Dynamic Katch-McArdle BMR floor (1633 kcal for default stats): reject below floor, accept at floor
     expect(() =>
       importAppDataJson(
-        JSON.stringify({ config: { ...demo.config, startWeightKg: '72' }, entries: {} }),
+        JSON.stringify({ config: { ...fixture.config, baseBurnKcal: 1500 }, entries: {} }),
+      ),
+    ).toThrow(/Katch-McArdle BMR floor \(1633 kcal\)/);
+    const atFloorImport = importAppDataJson(
+      JSON.stringify({ config: { ...fixture.config, baseBurnKcal: 1633 }, entries: {} }),
+    );
+    expect(atFloorImport.config.baseBurnKcal).toBe(1633);
+    expect(() =>
+      importAppDataJson(
+        JSON.stringify({ config: { ...fixture.config, startWeightKg: '72' }, entries: {} }),
       ),
     ).toThrow(/startWeightKg/);
     expect(() =>
       importAppDataJson(
-        JSON.stringify({ config: { ...demo.config, activePhaseMode: 'turbo' }, entries: {} }),
+        JSON.stringify({ config: { ...fixture.config, activePhaseMode: 'turbo' }, entries: {} }),
       ),
     ).toThrow(/activePhaseMode/);
 
@@ -992,7 +1162,7 @@ describe('storage repository JSON export/import & SecurityError hardening', () =
     expect(() =>
       importAppDataJson(
         JSON.stringify({
-          config: demo.config,
+          config: fixture.config,
           entries: { '2026-12-27': { date: '2026-12-27', status: 'closed' } },
         }),
       ),
@@ -1000,10 +1170,10 @@ describe('storage repository JSON export/import & SecurityError hardening', () =
     expect(() =>
       importAppDataJson(
         JSON.stringify({
-          config: demo.config,
+          config: fixture.config,
           entries: {
             '2026-12-27': {
-              ...demo.entries['2026-12-26'],
+              ...fixture.entries['2026-12-26'],
               date: '2026-12-27',
               status: 'open',
             },
@@ -1014,7 +1184,7 @@ describe('storage repository JSON export/import & SecurityError hardening', () =
     expect(() =>
       importAppDataJson(
         JSON.stringify({
-          config: demo.config,
+          config: fixture.config,
           entries: { '2026-12-27': { date: '2026-12-27', status: 'open' } },
         }),
       ),
@@ -1022,11 +1192,11 @@ describe('storage repository JSON export/import & SecurityError hardening', () =
     expect(() =>
       importAppDataJson(
         JSON.stringify({
-          config: demo.config,
+          config: fixture.config,
           entries: {
             '2026-12-26': {
-              ...demo.entries['2026-12-26'],
-              evening: { ...demo.entries['2026-12-26'].evening!, baseBurnSnapshot: 0 },
+              ...fixture.entries['2026-12-26'],
+              evening: { ...fixture.entries['2026-12-26'].evening!, baseBurnSnapshot: 0 },
             },
           },
         }),
@@ -1035,11 +1205,11 @@ describe('storage repository JSON export/import & SecurityError hardening', () =
     expect(() =>
       importAppDataJson(
         JSON.stringify({
-          config: demo.config,
+          config: fixture.config,
           entries: {
             '2026-12-26': {
-              ...demo.entries['2026-12-26'],
-              evening: { ...demo.entries['2026-12-26'].evening!, intakeKcal: 20000 },
+              ...fixture.entries['2026-12-26'],
+              evening: { ...fixture.entries['2026-12-26'].evening!, intakeKcal: 20000 },
             },
           },
         }),
@@ -1048,12 +1218,12 @@ describe('storage repository JSON export/import & SecurityError hardening', () =
     expect(() =>
       importAppDataJson(
         JSON.stringify({
-          config: demo.config,
+          config: fixture.config,
           entries: {
             '2026-12-26': {
-              ...demo.entries['2026-12-26'],
+              ...fixture.entries['2026-12-26'],
               evening: {
-                ...demo.entries['2026-12-26'].evening!,
+                ...fixture.entries['2026-12-26'].evening!,
                 activities: { lifted: false, climbed: 'extreme', padel: 'off' },
               },
             },
@@ -1075,24 +1245,48 @@ describe('storage repository JSON export/import & SecurityError hardening', () =
 
     const loaded = loadAppData();
     expect(loaded.entries).toEqual({});
-    expect(loaded.isDemoData).toBe(false);
     expect(() => saveAppData(loaded)).not.toThrow();
+  });
+
+  it('gracefully migrates legacy localStorage baseBurnKcal up to Katch-McArdle BMR floor and clears stale legacy demo data', () => {
+    const fixture = build21DayCutFixture('2026-12-27');
+    const legacyRaw = JSON.stringify({
+      ...fixture,
+      config: { ...fixture.config, baseBurnKcal: 1200 },
+    });
+    vi.stubGlobal('window', {
+      localStorage: {
+        getItem: () => legacyRaw,
+        setItem: () => undefined,
+      },
+    });
+
+    const migrated = loadAppData();
+    expect(migrated.config.baseBurnKcal).toBe(1633);
+    expect(Object.keys(migrated.entries)).toHaveLength(21);
+
+    // Stale legacy localStorage flagged with isDemoData: true resets cleanly to fresh Day 1
+    const legacyDemoRaw = JSON.stringify({ ...fixture, isDemoData: true });
+    vi.stubGlobal('window', {
+      localStorage: {
+        getItem: () => legacyDemoRaw,
+        setItem: () => undefined,
+      },
+    });
+    const cleared = loadAppData();
+    expect(cleared.entries).toEqual({});
   });
 
   it('validates lastBackupAt timestamps and accurately flags overdue backups', () => {
     const now = new Date('2026-12-27T12:00:00.000Z');
-    const demo = generate21DayDemoData('2026-12-27');
 
-    // Demo data is never overdue
-    expect(isBackupOverdue(demo, now)).toBe(false);
-
-    // Real data with < 3 entries is not overdue
+    // Data with < 3 entries is not overdue
     const fresh = createFreshAppData('2026-12-27');
     fresh.entries['2026-12-25'] = makeClosedEntry('2026-12-25', { weightKg: 72 });
     fresh.entries['2026-12-26'] = makeClosedEntry('2026-12-26', { weightKg: 71.8 });
     expect(isBackupOverdue(fresh, now)).toBe(false);
 
-    // Real data with >= 3 entries and no lastBackupAt IS overdue
+    // Data with >= 3 entries and no lastBackupAt IS overdue
     fresh.entries['2026-12-27'] = makeClosedEntry('2026-12-27', { weightKg: 71.5 });
     expect(isBackupOverdue(fresh, now)).toBe(true);
 

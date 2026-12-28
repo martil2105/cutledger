@@ -201,3 +201,20 @@ export function calculateSuggestedStartingDebt(
     startingDebtKcal,
   };
 }
+
+/**
+ * Dynamic Katch-McArdle lean-mass BMR physiological safety floor.
+ * Prevents Base Burn / Live TDEE recalibration from dropping below dry lean-mass BMR.
+ * Defaults (72.0 kg, 17.1% BF, 1.2 kg water drop) => 58.488 kg lean => 1,633 kcal/day.
+ */
+export function computeMinBaseBurnKcal(
+  config: Pick<UserConfig, 'startWeightKg' | 'startBodyFatPct' | 'waterDropCapKg'>,
+): number {
+  const startFatMassKg = config.startWeightKg * (config.startBodyFatPct / 100);
+  const estLeanMassKg = Math.max(
+    20,
+    config.startWeightKg - startFatMassKg - config.waterDropCapKg,
+  );
+  const rawBmr = 370 + 21.6 * estLeanMassKg;
+  return Math.max(1000, Math.min(3500, Math.round(rawBmr)));
+}

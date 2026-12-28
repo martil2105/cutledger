@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { JSX } from 'react';
+import { motion } from 'framer-motion';
 import {
+  Area,
   CartesianGrid,
   ComposedChart,
   Line,
@@ -9,9 +11,11 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Activity, CheckCircle2, Lock, RefreshCw } from 'lucide-react';
+import { Activity, AlertTriangle, CheckCircle2, Lock, RefreshCw } from 'lucide-react';
 import type { CutSummary, UserConfig } from '../../types';
 import { formatShortDate } from '../../utils/dates';
+import { AnimatedNumber } from '../../ui/AnimatedNumber';
+import { CARD_REVEAL_VIEWPORT, useMotionPresets } from '../../ui/motion';
 
 export interface LiveTdeeChartProps {
   config: UserConfig;
@@ -66,42 +70,42 @@ function TdeeTooltip({
 
   const deltaColor =
     pt.deltaKcal === null
-      ? 'text-zinc-400'
+      ? 'text-[#78716C]'
       : Math.abs(pt.deltaKcal) >= 150
-        ? 'text-amber-300'
-        : 'text-teal-300';
+        ? 'text-[#8F6334]'
+        : 'text-[#2F5445]';
 
   return (
-    <div className="rounded-xl bg-[#0D0D12]/95 border border-[#2A2A35] px-3 py-2.5 shadow-2xl backdrop-blur-md text-xs min-w-[144px] max-w-[220px]">
-      <div className="font-semibold text-zinc-100 tabular-nums mb-1.5 pb-1 border-b border-[#23232B] whitespace-nowrap">
+    <div className="revolut-tooltip px-3 py-2.5 text-xs min-w-[144px] max-w-[220px]">
+      <div className="font-semibold text-[#1C1917] tabular-nums mb-1.5 pb-1 border-b border-[#1C1917]/[0.08] whitespace-nowrap">
         Day {pt.cutDay} · {formatShortDate(pt.date)}
       </div>
       <div className="space-y-1 tabular-nums">
         {pt.liveTdeeKcal !== null && (
           <div className="flex items-center justify-between gap-3">
-            <span className="flex items-center gap-1.5 text-zinc-300">
-              <span className="w-2.5 h-0.5 rounded-full bg-[#38BDF8]" />
+            <span className="flex items-center gap-1.5 text-[#57534E]">
+              <span className="w-2.5 h-0.5 rounded-full bg-[#4A6B82]" />
               Live TDEE (14d)
             </span>
-            <span className="font-medium text-sky-300">
+            <span className="font-semibold text-[#3B596E]">
               {Math.round(pt.liveTdeeKcal).toLocaleString()} kcal
             </span>
           </div>
         )}
         {pt.estBurnKcal !== null && (
           <div className="flex items-center justify-between gap-3">
-            <span className="flex items-center gap-1.5 text-zinc-400">
-              <span className="w-2.5 border-t border-dashed border-[#14B8A6]" />
+            <span className="flex items-center gap-1.5 text-[#78716C]">
+              <span className="w-2.5 border-t border-dashed border-[#3F6A58]" />
               Formula Burn
             </span>
-            <span className="text-teal-300">
+            <span className="text-[#2F5445] font-medium">
               {Math.round(pt.estBurnKcal).toLocaleString()} kcal
             </span>
           </div>
         )}
         {pt.deltaKcal !== null && (
-          <div className="flex items-center justify-between gap-3 pt-1 mt-1 border-t border-[#23232B]">
-            <span className="text-zinc-400">Divergence</span>
+          <div className="flex items-center justify-between gap-3 pt-1 mt-1 border-t border-[#1C1917]/[0.08]">
+            <span className="text-[#78716C]">Divergence</span>
             <span className={`font-semibold ${deltaColor}`}>
               {pt.deltaKcal > 0 ? '+' : ''}
               {Math.round(pt.deltaKcal)} kcal
@@ -118,6 +122,7 @@ export function LiveTdeeChart({
   summary,
   onApplyRecalibration,
 }: LiveTdeeChartProps): JSX.Element {
+  const { snappy, smooth, tap, cardInitial, cardWhileInView } = useMotionPresets();
   const { recalibration } = summary;
   const [hasAppliedRecalibration, setHasAppliedRecalibration] = useState(false);
 
@@ -177,15 +182,7 @@ export function LiveTdeeChart({
 
   const takeaway = useMemo(() => {
     if (!recalibration.unlocked) {
-      return (
-        <>
-          Phase-Switch Lock active (
-          <span className="text-zinc-100 font-medium tabular-nums">
-            Day {clampedDay} / {lockTarget}
-          </span>
-          ) · Adaptive TDEE unlocks Day {recalibration.unlockDay}
-        </>
-      );
+      return <>Phase-Switch Lock active · Adaptive TDEE unlocks Day {recalibration.unlockDay}</>;
     }
     if (
       recalibration.liveTdeeKcal !== null &&
@@ -195,12 +192,8 @@ export function LiveTdeeChart({
       const sign = recalibration.rawDeltaKcal >= 0 ? '+' : '';
       return (
         <>
-          Live TDEE{' '}
-          <span className="text-sky-400 font-medium tabular-nums">
-            {Math.round(recalibration.liveTdeeKcal).toLocaleString()} kcal
-          </span>{' '}
           vs.{' '}
-          <span className="text-teal-400 font-medium tabular-nums">
+          <span className="text-[#2F5445] font-medium tabular-nums">
             {Math.round(recalibration.avgEstBurnKcal).toLocaleString()}
           </span>{' '}
           formula ({sign}
@@ -208,8 +201,8 @@ export function LiveTdeeChart({
         </>
       );
     }
-    return `Unlocked on Day ${recalibration.unlockDay} · Needs ≥10 closed days & 7d weigh-in span to compute`;
-  }, [clampedDay, lockTarget, recalibration]);
+    return `Unlocked on Day ${recalibration.unlockDay} · Needs ≥10 closed days & 7d weigh-in span`;
+  }, [recalibration]);
 
   const domainX: [number, number] =
     minDay === maxDay ? [minDay - 0.5, maxDay + 0.5] : [minDay, maxDay];
@@ -223,45 +216,68 @@ export function LiveTdeeChart({
     !hasAppliedRecalibration;
 
   return (
-    <section
+    <motion.section
+      initial={cardInitial}
+      whileInView={cardWhileInView}
+      viewport={CARD_REVEAL_VIEWPORT}
+      transition={smooth}
       aria-label="Back-Calculated Live TDEE Curve"
-      className="rounded-2xl bg-[#121216] border border-[#23232B] p-4"
+      className="revolut-card p-4 min-[360px]:p-5"
     >
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <div className="flex items-center gap-1.5">
-            <Activity className="w-4 h-4 text-sky-400 shrink-0" />
-            <h2 className="text-[14px] min-[360px]:text-[15px] font-semibold tracking-tight text-zinc-100">
-              Live TDEE Curve
-            </h2>
-          </div>
-          <p className="text-[13px] leading-snug text-zinc-400 mt-1">{takeaway}</p>
+      {/* Headline KPI Header */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <Activity className="w-3.5 h-3.5 text-[#4A6B82] shrink-0" />
+          <h2 className="text-[13px] font-medium text-[#57534E] truncate">Live TDEE Curve</h2>
         </div>
 
         {!recalibration.unlocked ? (
-          <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-zinc-900 border border-[#2A2A35] px-2 py-0.5 min-[360px]:px-2.5 text-[10.5px] min-[360px]:text-[11px] font-medium text-zinc-300 tabular-nums whitespace-nowrap">
-            <Lock className="w-3 h-3 text-amber-400 shrink-0" />
-            Day {clampedDay}/{lockTarget}
+          <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-[#1C1917]/[0.05] border border-[#1C1917]/[0.09] px-2.5 py-0.5 text-[11px] font-semibold text-[#57534E] tabular-nums whitespace-nowrap">
+            <Lock className="w-3 h-3 text-[#B07D48] shrink-0" />
+            Locked
           </span>
         ) : (
-          <span className="shrink-0 rounded-full bg-sky-500/10 border border-sky-500/20 px-2 py-0.5 min-[360px]:px-2.5 text-[10.5px] min-[360px]:text-[11px] font-medium text-sky-300 tabular-nums whitespace-nowrap">
+          <span className="shrink-0 rounded-full bg-[#4A6B82]/[0.10] border border-[#4A6B82]/25 px-2.5 py-0.5 text-[11px] font-semibold text-[#3B596E] tabular-nums whitespace-nowrap">
             Base {config.baseBurnKcal.toLocaleString()}
           </span>
         )}
       </div>
 
+      <div className="mt-1.5 flex items-baseline gap-1.5 flex-wrap tabular-nums">
+        {!recalibration.unlocked ? (
+          <>
+            <span className="text-[24px] leading-tight font-bold tracking-[-0.02em] text-[#1C1917]">
+              Day {clampedDay} / {lockTarget}
+            </span>
+            <span className="text-xs font-medium text-[#78716C]">phase lock</span>
+          </>
+        ) : recalibration.liveTdeeKcal !== null ? (
+          <>
+            <span className="text-[24px] leading-tight font-bold tracking-[-0.02em] text-[#1C1917]">
+              <AnimatedNumber value={Math.round(recalibration.liveTdeeKcal)} />
+            </span>
+            <span className="text-xs font-medium text-[#78716C]">kcal Live TDEE</span>
+          </>
+        ) : (
+          <span className="text-[24px] leading-tight font-bold tracking-[-0.02em] text-[#78716C]">
+            Pending
+          </span>
+        )}
+      </div>
+      <p className="text-[12.5px] leading-snug text-[#57534E] mt-1">{takeaway}</p>
+
       {!recalibration.unlocked ? (
-        <div className="mt-3.5 rounded-xl bg-[#0D0D11] border border-[#23232B] p-4">
+        <div className="mt-3.5 revolut-tile p-4">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="w-8 h-8 rounded-lg bg-amber-500/10 border border-amber-500/25 flex items-center justify-center shrink-0">
-                <Lock className="w-4 h-4 text-amber-400" />
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-full bg-[#B07D48]/[0.14] border border-[#B07D48]/25 flex items-center justify-center shrink-0">
+                <Lock className="w-4 h-4 text-[#8F6334]" />
               </div>
               <div className="min-w-0">
-                <div className="text-xs font-semibold text-zinc-100">
+                <div className="text-xs font-semibold text-[#1C1917]">
                   Phase-Switch Lock Active (Unlocks Day {recalibration.unlockDay})
                 </div>
-                <div className="text-[11px] text-zinc-400 tabular-nums">
+                <div className="text-[11px] text-[#57534E] tabular-nums">
                   Progress: Day {clampedDay} / {lockTarget} ·{' '}
                   {daysUntilUnlock === 1 ? 'Unlocks tomorrow' : `${daysUntilUnlock}d until unlock`}
                 </div>
@@ -270,7 +286,7 @@ export function LiveTdeeChart({
           </div>
 
           <div
-            className="mt-3 h-2 w-full rounded-full bg-zinc-800/90 overflow-hidden"
+            className="mt-3 h-2 w-full rounded-full bg-[#E5E1D8] overflow-hidden"
             role="progressbar"
             aria-valuenow={lockProgressPct}
             aria-valuemin={0}
@@ -278,15 +294,15 @@ export function LiveTdeeChart({
             aria-label="Days until Live TDEE unlocks"
           >
             <div
-              className="h-full rounded-full bg-gradient-to-r from-teal-500 to-sky-400 transition-all duration-300"
+              className="h-full rounded-full bg-gradient-to-r from-[#3F6A58] to-[#4A6B82] transition-all duration-300"
               style={{ width: `${Math.max(6, lockProgressPct)}%` }}
             />
           </div>
 
-          <p className="mt-3 text-xs leading-relaxed text-zinc-400">
+          <p className="mt-3 text-xs leading-relaxed text-[#57534E]">
             Adaptive TDEE recalibration is intentionally paused during Days 1–{lockTarget} while
             initial glycogen depletion and water-weight shifts settle, protecting your{' '}
-            <span className="text-zinc-200 font-medium tabular-nums">
+            <span className="text-[#1C1917] font-medium tabular-nums">
               {config.baseBurnKcal.toLocaleString()} kcal
             </span>{' '}
             Base Burn from false drift.
@@ -295,23 +311,23 @@ export function LiveTdeeChart({
       ) : (
         <>
           {/* Inline Legend */}
-          <div className="flex flex-wrap items-center justify-between gap-2 mt-3 mb-2 text-[11px] text-zinc-400">
+          <div className="flex flex-wrap items-center justify-between gap-2 mt-3.5 mb-2 text-[11px] text-[#78716C]">
             <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1">
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-3.5 h-0.5 rounded-full bg-[#38BDF8]" />
+                <span className="w-3.5 h-0.5 rounded-full bg-[#4A6B82]" />
                 Live TDEE (14d)
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-3.5 border-t-[1.5px] border-dashed border-[#14B8A6]" />
+                <span className="w-3.5 border-t-[1.5px] border-dashed border-[#3F6A58]" />
                 Formula Est. Burn
               </span>
             </div>
-            <span className="text-[10px] text-zinc-500 tabular-nums">D1–D14 locked</span>
+            <span className="text-[10px] text-[#78716C] tabular-nums">D1–D14 locked</span>
           </div>
 
           {data.length === 0 ? (
-            <div className="h-[165px] rounded-xl bg-[#0D0D11] border border-dashed border-[#23232B] flex items-center justify-center px-4 text-center">
-              <p className="text-xs text-zinc-400 max-w-[260px] leading-relaxed">
+            <div className="h-[155px] revolut-tile flex items-center justify-center px-5 text-center">
+              <p className="text-xs text-[#57534E] max-w-[260px] leading-relaxed">
                 Phase-Switch Lock cleared. Log at least 10 closed days and a 7-day morning weigh-in
                 span within the trailing 14 days to back-calculate Live TDEE.
               </p>
@@ -320,15 +336,26 @@ export function LiveTdeeChart({
             <div className="w-full h-[205px]">
               <ResponsiveContainer width="100%" height={205} minWidth={0}>
                 <ComposedChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 2 }}>
-                  <CartesianGrid stroke="#1E1E26" strokeDasharray="3 3" vertical={false} />
+                  <defs>
+                    <linearGradient id="tdeeAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#4A6B82" stopOpacity={0.22} />
+                      <stop offset="100%" stopColor="#4A6B82" stopOpacity={0.01} />
+                    </linearGradient>
+                  </defs>
+
+                  <CartesianGrid
+                    stroke="rgba(28, 25, 23, 0.07)"
+                    strokeDasharray="3 3"
+                    vertical={false}
+                  />
                   <XAxis
                     dataKey="cutDay"
                     type="number"
                     domain={domainX}
                     ticks={xTicks}
                     tickFormatter={(v: number) => `D${v}`}
-                    tick={{ fill: '#71717A', fontSize: 10 }}
-                    axisLine={{ stroke: '#23232B' }}
+                    tick={{ fill: '#78716C', fontSize: 10 }}
+                    axisLine={{ stroke: 'rgba(28, 25, 23, 0.12)' }}
                     tickLine={false}
                     minTickGap={28}
                     padding={{ left: 10, right: 10 }}
@@ -337,7 +364,7 @@ export function LiveTdeeChart({
                     domain={yDomain}
                     width={44}
                     tickFormatter={(v: number) => Math.round(v).toLocaleString()}
-                    tick={{ fill: '#71717A', fontSize: 10 }}
+                    tick={{ fill: '#78716C', fontSize: 10 }}
                     axisLine={false}
                     tickLine={false}
                   />
@@ -349,34 +376,36 @@ export function LiveTdeeChart({
                         payload={props.payload as ReadonlyArray<TooltipPayloadItem>}
                       />
                     )}
-                    cursor={{ stroke: '#3F3F46', strokeDasharray: '3 3' }}
+                    cursor={{ stroke: 'rgba(28, 25, 23, 0.2)', strokeDasharray: '3 3' }}
                   />
 
-                  <Line
+                  <Area
                     type="monotone"
-                    dataKey="estBurnKcal"
-                    name="Formula Est. Burn"
-                    stroke="#14B8A6"
-                    strokeWidth={2}
-                    strokeDasharray="4 4"
-                    dot={
-                      data.length <= 2
-                        ? { r: 3, fill: '#14B8A6', stroke: '#09090B', strokeWidth: 1.5 }
-                        : false
-                    }
-                    activeDot={{ r: 4, fill: '#14B8A6', stroke: '#09090B', strokeWidth: 1.5 }}
+                    dataKey="liveTdeeKcal"
+                    name="Live TDEE"
+                    baseValue={yDomain[0]}
+                    fill="url(#tdeeAreaGrad)"
+                    stroke="#4A6B82"
+                    strokeWidth={2.5}
+                    dot={{ r: 3, fill: '#4A6B82', stroke: '#FAF9F6', strokeWidth: 1.5 }}
+                    activeDot={{ r: 4.5, fill: '#4A6B82', stroke: '#FAF9F6', strokeWidth: 1.5 }}
                     connectNulls
                     isAnimationActive={false}
                   />
 
                   <Line
                     type="monotone"
-                    dataKey="liveTdeeKcal"
-                    name="Live TDEE"
-                    stroke="#38BDF8"
-                    strokeWidth={2.5}
-                    dot={{ r: 3, fill: '#38BDF8', stroke: '#09090B', strokeWidth: 1 }}
-                    activeDot={{ r: 4.5, fill: '#38BDF8', stroke: '#09090B', strokeWidth: 1.5 }}
+                    dataKey="estBurnKcal"
+                    name="Formula Est. Burn"
+                    stroke="#3F6A58"
+                    strokeWidth={2}
+                    strokeDasharray="4 4"
+                    dot={
+                      data.length <= 2
+                        ? { r: 3, fill: '#3F6A58', stroke: '#FAF9F6', strokeWidth: 1.5 }
+                        : false
+                    }
+                    activeDot={{ r: 4, fill: '#3F6A58', stroke: '#FAF9F6', strokeWidth: 1.5 }}
                     connectNulls
                     isAnimationActive={false}
                   />
@@ -385,60 +414,96 @@ export function LiveTdeeChart({
             </div>
           )}
 
-          {/* 1-Tap Recalibration Banner OR Clean Post-Apply Confirmation */}
+          {/* 1-Tap Recalibration Banner, Physiological BMR Floor Guardrail, or Confirmation */}
           {showRecalibrateCta ? (
-            <div className="mt-3 rounded-xl bg-sky-500/10 border border-sky-500/30 p-3.5">
+            <div className="mt-3.5 rounded-[22px] bg-[#4A6B82]/[0.09] border border-[#4A6B82]/25 p-3.5">
               <div className="flex items-start justify-between gap-2">
-                <div className="text-xs leading-snug text-sky-100">
+                <div className="text-xs leading-snug text-[#1C1917]">
                   <span className="font-semibold">Recalibration Ready:</span> Live TDEE is{' '}
-                  <span className="font-semibold tabular-nums">
+                  <span className="font-semibold text-[#3B596E] tabular-nums">
                     {Math.abs(Math.round(rawDelta))} kcal {rawDelta < 0 ? 'below' : 'above'}
                   </span>{' '}
                   your formula estimate.
                 </div>
-                <span className="shrink-0 rounded-md bg-sky-500/20 px-2 py-0.5 text-[11px] font-semibold text-sky-200 tabular-nums">
+                <span className="shrink-0 rounded-full bg-[#4A6B82]/[0.14] px-2 py-0.5 text-[11px] font-semibold text-[#3B596E] tabular-nums">
                   {suggestedAdj > 0 ? '+' : ''}
                   {suggestedAdj} kcal
                 </span>
               </div>
-              <p className="mt-1 text-[11px] text-sky-200/80 tabular-nums">
-                Adjusts Base Burn {config.baseBurnKcal.toLocaleString()} →{' '}
-                {(config.baseBurnKcal + suggestedAdj).toLocaleString()} kcal (capped ±100 kcal/tap
-                · past days stay locked).
+              <p className="mt-1 text-[11px] text-[#57534E] tabular-nums">
+                {recalibration.atPhysiologicalFloor ? (
+                  <>
+                    Adjusts Base Burn {config.baseBurnKcal.toLocaleString()} →{' '}
+                    {(config.baseBurnKcal + suggestedAdj).toLocaleString()} kcal. Capped at your{' '}
+                    {recalibration.minBaseBurnKcal.toLocaleString()} kcal Katch-McArdle BMR floor
+                    (past days stay locked).
+                  </>
+                ) : (
+                  <>
+                    Adjusts Base Burn {config.baseBurnKcal.toLocaleString()} →{' '}
+                    {(config.baseBurnKcal + suggestedAdj).toLocaleString()} kcal (capped ±100
+                    kcal/tap · past days stay locked).
+                  </>
+                )}
               </p>
-              <button
+              <motion.button
                 type="button"
                 onClick={handleRecalibrateClick}
-                className="mt-3 w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-sky-500 hover:bg-sky-400 active:scale-[0.97] transition-transform px-4 py-2.5 text-sm font-semibold text-zinc-950 tabular-nums"
+                whileTap={tap}
+                transition={snappy}
+                className="mt-3 w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-full bg-[#1C1917] hover:bg-[#292524] px-4 py-2.5 text-sm font-semibold text-[#FAF9F6] shadow-sm tabular-nums"
               >
                 <RefreshCw className="w-4 h-4" />
                 Recalibrate Base Burn ({suggestedAdj > 0 ? '+' : ''}
                 {suggestedAdj} kcal)
-              </button>
-            </div>
-          ) : hasAppliedRecalibration ? (
-            <div className="mt-3 rounded-xl bg-emerald-500/10 border border-emerald-500/25 p-3 flex items-start gap-2.5 text-xs text-emerald-200 tabular-nums">
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-              <div className="leading-snug">
-                <span className="font-semibold text-emerald-100">Recalibration Applied:</span> Base
-                Burn updated to {config.baseBurnKcal.toLocaleString()} kcal/d from today forward.
-                Past days stay locked and TDEE re-evaluates as new days close.
-              </div>
+              </motion.button>
             </div>
           ) : (
-            !recalibration.shouldPrompt &&
-            rawDelta !== null && (
-              <div className="mt-3 rounded-xl bg-teal-500/8 border border-teal-500/20 px-3 py-2 flex items-center gap-2 text-xs text-teal-300 tabular-nums">
-                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                <span>
-                  Formula aligned within {Math.abs(Math.round(rawDelta))} kcal of Live TDEE
-                  (&lt;150 kcal threshold)
-                </span>
-              </div>
-            )
+            <>
+              {hasAppliedRecalibration && (
+                <div className="mt-3.5 rounded-2xl bg-[#3F6A58]/[0.10] border border-[#3F6A58]/25 p-3 flex items-start gap-2.5 text-xs text-[#2F5445] tabular-nums">
+                  <CheckCircle2 className="w-4 h-4 text-[#3F6A58] shrink-0 mt-0.5" />
+                  <div className="leading-snug">
+                    <span className="font-semibold text-[#1C1917]">Recalibration Applied:</span>{' '}
+                    Base Burn updated to {config.baseBurnKcal.toLocaleString()} kcal/d from today
+                    forward. Past days stay locked and TDEE re-evaluates as new days close.
+                  </div>
+                </div>
+              )}
+
+              {!recalibration.shouldPrompt && recalibration.atPhysiologicalFloor ? (
+                <div className="mt-3.5 rounded-[20px] border border-[#B07D48]/25 bg-[#B07D48]/[0.11] p-3.5 flex items-start gap-2.5 text-xs text-[#8F6334] tabular-nums">
+                  <AlertTriangle className="w-4 h-4 text-[#B07D48] shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <div className="font-semibold text-[#1C1917] leading-snug">
+                      Physiological BMR Floor Reached (
+                      {recalibration.minBaseBurnKcal.toLocaleString()} kcal)
+                    </div>
+                    <p className="mt-1 text-[11.5px] leading-snug text-[#8F6334]">
+                      Live TDEE is {Math.abs(Math.round(rawDelta ?? 0)).toLocaleString()} kcal
+                      lower, but Base Burn will not drop below your Katch-McArdle lean-mass BMR.
+                      Check water retention or food logging accuracy instead of cutting burn
+                      further.
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                !hasAppliedRecalibration &&
+                !recalibration.shouldPrompt &&
+                rawDelta !== null && (
+                  <div className="mt-3.5 rounded-2xl bg-[#3F6A58]/[0.10] border border-[#3F6A58]/25 px-3 py-2 flex items-center gap-2 text-xs text-[#2F5445] tabular-nums">
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      Formula aligned within {Math.abs(Math.round(rawDelta))} kcal of Live TDEE
+                      (&lt;150 kcal threshold)
+                    </span>
+                  </div>
+                )
+              )}
+            </>
           )}
         </>
       )}
-    </section>
+    </motion.section>
   );
 }

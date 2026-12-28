@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#09090B"/>
-  <rect x="24" y="24" width="464" height="464" rx="92" fill="#121216" stroke="#23232B" stroke-width="8"/>
-  <circle cx="256" cy="256" r="144" fill="none" stroke="#23232B" stroke-width="26"/>
-  <circle cx="256" cy="256" r="144" fill="none" stroke="#14B8A6" stroke-width="26" stroke-linecap="round" stroke-dasharray="630 905" transform="rotate(-90 256 256)"/>
-  <path d="M192 272 L238 232 L272 260 L328 198" fill="none" stroke="#38BDF8" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="328" cy="198" r="14" fill="#14B8A6"/>
-  <rect x="192" y="308" width="128" height="14" rx="7" fill="#F4F4F5" opacity="0.85"/>
+  <rect width="512" height="512" rx="112" fill="#F6F5F1"/>
+  <rect x="24" y="24" width="464" height="464" rx="92" fill="#FFFFFF" stroke="#E7E3DA" stroke-width="8"/>
+  <circle cx="256" cy="256" r="144" fill="none" stroke="#EAE6DD" stroke-width="26"/>
+  <circle cx="256" cy="256" r="144" fill="none" stroke="#2F5445" stroke-width="26" stroke-linecap="round" stroke-dasharray="630 905" transform="rotate(-90 256 256)"/>
+  <path d="M192 272 L238 232 L272 260 L328 198" fill="none" stroke="#4A6B82" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="328" cy="198" r="14" fill="#3F6A58"/>
+  <rect x="192" y="308" width="128" height="14" rx="7" fill="#1C1917" opacity="0.18"/>
 </svg>

@@ -1,6 +1,8 @@
 import { useMemo } from 'react';
 import type { JSX } from 'react';
+import { motion } from 'framer-motion';
 import {
+  Area,
   CartesianGrid,
   ComposedChart,
   Line,
@@ -20,6 +22,8 @@ import type {
   UserConfig,
 } from '../../types';
 import { addDays, formatShortDate } from '../../utils/dates';
+import { AnimatedNumber } from '../../ui/AnimatedNumber';
+import { CARD_REVEAL_VIEWPORT, useMotionPresets } from '../../ui/motion';
 
 export interface CalorieDebtChartProps {
   config: UserConfig;
@@ -92,45 +96,45 @@ function DebtTooltip({
   if (!pt) return null;
 
   return (
-    <div className="rounded-xl bg-[#0D0D12]/95 border border-[#2A2A35] px-3 py-2.5 shadow-2xl backdrop-blur-md text-xs min-w-[144px] max-w-[220px]">
-      <div className="flex items-center justify-between gap-2.5 mb-1.5 pb-1 border-b border-[#23232B]">
-        <span className="font-semibold text-zinc-100 tabular-nums whitespace-nowrap">
+    <div className="revolut-tooltip px-3 py-2.5 text-xs min-w-[144px] max-w-[220px]">
+      <div className="flex items-center justify-between gap-2.5 mb-1.5 pb-1 border-b border-[#1C1917]/[0.08]">
+        <span className="font-semibold text-[#1C1917] tabular-nums whitespace-nowrap">
           {pt.cutDay === 0 ? 'Start' : `Day ${pt.cutDay}`} · {formatShortDate(pt.date)}
         </span>
-        <span className="text-[10px] uppercase tracking-wider text-zinc-400 whitespace-nowrap">
+        <span className="text-[10px] uppercase tracking-wider text-[#78716C] whitespace-nowrap">
           {phaseLabel(pt.phase, pt.cutDay)}
         </span>
       </div>
       <div className="space-y-1 tabular-nums">
         {pt.actualDebt !== null && (
           <div className="flex items-center justify-between gap-3">
-            <span className="flex items-center gap-1.5 text-zinc-300">
-              <span className="w-2 h-2 rounded-full bg-[#14B8A6]" />
+            <span className="flex items-center gap-1.5 text-[#57534E]">
+              <span className="w-2 h-2 rounded-full bg-[#3F6A58]" />
               {pt.isOpenDay ? 'Actual (open)' : 'Actual'}
             </span>
-            <span className="font-medium text-teal-300">
+            <span className="font-semibold text-[#2F5445]">
               {Math.round(pt.actualDebt).toLocaleString()} kcal
             </span>
           </div>
         )}
         {pt.plannedDebt !== null && (
           <div className="flex items-center justify-between gap-3">
-            <span className="flex items-center gap-1.5 text-zinc-400">
-              <span className="w-2 h-0.5 bg-[#71717A]" />
+            <span className="flex items-center gap-1.5 text-[#78716C]">
+              <span className="w-2 h-0.5 bg-[#A8A29E]" />
               Planned
             </span>
-            <span className="text-zinc-300">
+            <span className="text-[#57534E]">
               {Math.round(pt.plannedDebt).toLocaleString()} kcal
             </span>
           </div>
         )}
         {pt.projectedDebt !== null && (
           <div className="flex items-center justify-between gap-3">
-            <span className="flex items-center gap-1.5 text-zinc-300">
-              <span className="w-2 h-0.5 bg-[#38BDF8]" />
+            <span className="flex items-center gap-1.5 text-[#57534E]">
+              <span className="w-2 h-0.5 bg-[#4A6B82]" />
               7d Pace
             </span>
-            <span className="font-medium text-sky-300">
+            <span className="font-semibold text-[#3B596E]">
               {Math.round(pt.projectedDebt).toLocaleString()} kcal
             </span>
           </div>
@@ -141,6 +145,8 @@ function DebtTooltip({
 }
 
 export function CalorieDebtChart({ config, summary }: CalorieDebtChartProps): JSX.Element {
+  const { smooth, cardInitial, cardWhileInView } = useMotionPresets();
+
   const { data, maxCutDay, yMax, xTicks, plannedFinishDate, hasProjection, refeedWindow } =
     useMemo(() => {
       const plannedByDay = new Map<number, PlannedBurndownPoint>();
@@ -230,7 +236,6 @@ export function CalorieDebtChart({ config, summary }: CalorieDebtChartProps): JS
             actualDebt = carryActual;
           }
         } else if (lastLoggedDay > 0) {
-          // Morning logged on Day 1 (open) — debt stays completely untouched at starting value
           if (cutDay === 0) {
             actualDebt = config.startingCalorieDebtKcal;
           } else if (cutDay <= lastLoggedDay) {
@@ -299,8 +304,8 @@ export function CalorieDebtChart({ config, summary }: CalorieDebtChartProps): JS
     if (summary.remainingDebtKcal <= 0 && summary.closedDaysCount > 0) {
       return (
         <>
-          <span className="text-teal-400 font-medium">Goal reached</span> — 0 kcal remaining across{' '}
-          <span className="text-zinc-100 font-medium tabular-nums">{summary.closedDaysCount}</span>{' '}
+          <span className="text-[#2F5445] font-medium">Goal reached</span> — 0 kcal remaining across{' '}
+          <span className="text-[#1C1917] font-medium tabular-nums">{summary.closedDaysCount}</span>{' '}
           closed days
         </>
       );
@@ -309,10 +314,7 @@ export function CalorieDebtChart({ config, summary }: CalorieDebtChartProps): JS
       const hasOpen = summary.days.some((d) => d.status === 'open');
       return (
         <>
-          <span className="text-zinc-100 font-medium tabular-nums">
-            {config.startingCalorieDebtKcal.toLocaleString()} kcal
-          </span>{' '}
-          planned (Sprint → Refeed → Moderate) ·{' '}
+          Planned Sprint → Refeed → Moderate ·{' '}
           {hasOpen
             ? 'Close Day 1 tonight to start burndown'
             : `Target ~${formatShortDate(plannedFinishDate)}`}
@@ -322,14 +324,11 @@ export function CalorieDebtChart({ config, summary }: CalorieDebtChartProps): JS
     if (hasProjection && summary.projectedFinishDate && summary.daysRemainingAtPace !== null) {
       return (
         <>
-          <span className="text-teal-400 font-medium tabular-nums">
-            {Math.round(summary.remainingDebtKcal).toLocaleString()} kcal
-          </span>{' '}
-          left · Projected finish{' '}
-          <span className="text-sky-400 font-medium">
+          Projected finish{' '}
+          <span className="text-[#3B596E] font-medium">
             {formatShortDate(summary.projectedFinishDate)}
           </span>{' '}
-          <span className="tabular-nums text-zinc-500">
+          <span className="tabular-nums text-[#78716C]">
             ({summary.daysRemainingAtPace}d at 7d pace)
           </span>
         </>
@@ -337,24 +336,11 @@ export function CalorieDebtChart({ config, summary }: CalorieDebtChartProps): JS
     }
     if (summary.rolling7dDeficitKcal !== null && summary.rolling7dDeficitKcal < 0) {
       return (
-        <>
-          <span className="text-rose-400 font-medium tabular-nums">
-            {Math.round(summary.remainingDebtKcal).toLocaleString()} kcal
-          </span>{' '}
-          left ·{' '}
-          <span className="text-rose-300 font-medium">7d net surplus — projection paused</span>
-        </>
+        <span className="text-[#96463B] font-medium">7d net surplus — projection paused</span>
       );
     }
-    return (
-      <>
-        <span className="text-amber-300 font-medium tabular-nums">
-          {Math.round(summary.remainingDebtKcal).toLocaleString()} kcal
-        </span>{' '}
-        left · 7d pace paused in refeed/maintenance
-      </>
-    );
-  }, [config.startingCalorieDebtKcal, hasProjection, plannedFinishDate, summary]);
+    return <>7d pace paused in refeed/maintenance</>;
+  }, [hasProjection, plannedFinishDate, summary]);
 
   const visibleMilestones = useMemo(
     () =>
@@ -364,45 +350,62 @@ export function CalorieDebtChart({ config, summary }: CalorieDebtChartProps): JS
     [summary.milestones, yMax]
   );
 
+  const isSurplus = summary.rolling7dDeficitKcal !== null && summary.rolling7dDeficitKcal < 0;
+
   return (
-    <section
+    <motion.section
+      initial={cardInitial}
+      whileInView={cardWhileInView}
+      viewport={CARD_REVEAL_VIEWPORT}
+      transition={smooth}
       aria-label="Calorie Debt Burndown Chart"
-      className="rounded-2xl bg-[#121216] border border-[#23232B] p-4"
+      className="revolut-card p-4 min-[360px]:p-5"
     >
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <div className="flex items-center gap-1.5">
-            <TrendingDown className="w-4 h-4 text-teal-400 shrink-0" />
-            <h2 className="text-[14px] min-[360px]:text-[15px] font-semibold tracking-tight text-zinc-100">
-              Calorie Debt Burndown
-            </h2>
-          </div>
-          <p className="text-[13px] leading-snug text-zinc-400 mt-1">{takeaway}</p>
+      {/* Headline KPI Header */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <TrendingDown className="w-3.5 h-3.5 text-[#3F6A58] shrink-0" />
+          <h2 className="text-[13px] font-medium text-[#57534E] truncate">
+            Calorie Debt Burndown
+          </h2>
         </div>
-        <span className="shrink-0 rounded-full bg-teal-500/10 border border-teal-500/20 px-2 py-0.5 min-[360px]:px-2.5 text-[10.5px] min-[360px]:text-[11px] font-medium text-teal-300 tabular-nums whitespace-nowrap">
+
+        <span className="shrink-0 rounded-full bg-[#3F6A58]/[0.10] border border-[#3F6A58]/25 px-2.5 py-0.5 text-[11px] font-semibold text-[#2F5445] tabular-nums whitespace-nowrap">
           {Math.round(summary.debtProgressPct)}% cleared
         </span>
       </div>
 
+      <div className="mt-1.5 flex items-baseline gap-1.5 tabular-nums">
+        <span
+          className={`text-[24px] leading-tight font-bold tracking-[-0.02em] ${
+            isSurplus ? 'text-[#96463B]' : 'text-[#1C1917]'
+          }`}
+        >
+          <AnimatedNumber value={Math.round(summary.remainingDebtKcal)} />
+        </span>
+        <span className="text-xs font-medium text-[#78716C]">kcal left</span>
+      </div>
+      <p className="text-[12.5px] leading-snug text-[#57534E] mt-1">{takeaway}</p>
+
       {/* Inline Legend */}
-      <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 mt-3 mb-2 text-[11px] text-zinc-400">
+      <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 mt-3.5 mb-2 text-[11px] text-[#78716C]">
         <span className="inline-flex items-center gap-1.5">
-          <span className="w-3.5 h-0.5 rounded-full bg-[#14B8A6]" />
+          <span className="w-3.5 h-0.5 rounded-full bg-[#3F6A58]" />
           Actual
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span className="w-3.5 border-t-[1.5px] border-dashed border-[#71717A]" />
-          Planned Curve
+          <span className="w-3.5 border-t-[1.5px] border-dashed border-[#A8A29E]" />
+          Planned
         </span>
         {hasProjection && (
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-3.5 border-t-[1.5px] border-dashed border-[#38BDF8]" />
+            <span className="w-3.5 border-t-[1.5px] border-dashed border-[#4A6B82]" />
             7d Pace
           </span>
         )}
         {refeedWindow && (
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-sm bg-amber-500/20 border border-amber-500/35" />
+            <span className="w-2.5 h-2.5 rounded-sm bg-[#B07D48]/15 border border-[#B07D48]/35" />
             Refeed
           </span>
         )}
@@ -411,15 +414,26 @@ export function CalorieDebtChart({ config, summary }: CalorieDebtChartProps): JS
       <div className="w-full h-[220px]">
         <ResponsiveContainer width="100%" height={220} minWidth={0}>
           <ComposedChart data={data} margin={{ top: 10, right: 8, left: 0, bottom: 2 }}>
-            <CartesianGrid stroke="#1E1E26" strokeDasharray="3 3" vertical={false} />
+            <defs>
+              <linearGradient id="debtAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#3F6A58" stopOpacity={0.22} />
+                <stop offset="100%" stopColor="#3F6A58" stopOpacity={0.01} />
+              </linearGradient>
+            </defs>
+
+            <CartesianGrid
+              stroke="rgba(28, 25, 23, 0.07)"
+              strokeDasharray="3 3"
+              vertical={false}
+            />
             <XAxis
               dataKey="cutDay"
               type="number"
               domain={[0, maxCutDay]}
               ticks={xTicks}
               tickFormatter={(v: number) => (v === 0 ? 'Start' : `D${v}`)}
-              tick={{ fill: '#71717A', fontSize: 10 }}
-              axisLine={{ stroke: '#23232B' }}
+              tick={{ fill: '#78716C', fontSize: 10 }}
+              axisLine={{ stroke: 'rgba(28, 25, 23, 0.12)' }}
               tickLine={false}
               minTickGap={28}
             />
@@ -427,7 +441,7 @@ export function CalorieDebtChart({ config, summary }: CalorieDebtChartProps): JS
               domain={[0, yMax]}
               width={40}
               tickFormatter={formatKcalTick}
-              tick={{ fill: '#71717A', fontSize: 10 }}
+              tick={{ fill: '#78716C', fontSize: 10 }}
               axisLine={false}
               tickLine={false}
             />
@@ -439,7 +453,7 @@ export function CalorieDebtChart({ config, summary }: CalorieDebtChartProps): JS
                   payload={props.payload as ReadonlyArray<TooltipPayloadItem>}
                 />
               )}
-              cursor={{ stroke: '#3F3F46', strokeDasharray: '3 3' }}
+              cursor={{ stroke: 'rgba(28, 25, 23, 0.2)', strokeDasharray: '3 3' }}
             />
 
             {refeedWindow && (
@@ -448,10 +462,8 @@ export function CalorieDebtChart({ config, summary }: CalorieDebtChartProps): JS
                 x2={refeedWindow.x2}
                 y1={0}
                 y2={yMax}
-                fill="#F59E0B"
-                fillOpacity={0.07}
-                stroke="#F59E0B"
-                strokeOpacity={0.18}
+                fill="rgba(176, 125, 72, 0.12)"
+                stroke="rgba(176, 125, 72, 0.28)"
               />
             )}
 
@@ -464,13 +476,13 @@ export function CalorieDebtChart({ config, summary }: CalorieDebtChartProps): JS
                 <ReferenceLine
                   key={m.label}
                   y={m.remainingDebtKcal}
-                  stroke={crossed ? '#14B8A6' : '#3F3F46'}
-                  strokeOpacity={crossed ? 0.5 : 0.65}
+                  stroke={crossed ? '#3F6A58' : '#78716C'}
+                  strokeOpacity={crossed ? 0.55 : 0.35}
                   strokeDasharray="2 4"
                   label={{
                     value: m.label,
                     position: labelPosition,
-                    fill: crossed ? '#2DD4BF' : '#A1A1AA',
+                    fill: crossed ? '#2F5445' : '#57534E',
                     fontSize: 10,
                     fontWeight: 500,
                     offset: 5,
@@ -483,11 +495,11 @@ export function CalorieDebtChart({ config, summary }: CalorieDebtChartProps): JS
               type="monotone"
               dataKey="plannedDebt"
               name="Planned"
-              stroke="#52525B"
+              stroke="#A8A29E"
               strokeWidth={1.75}
               strokeDasharray="4 4"
               dot={false}
-              activeDot={{ r: 3.5, fill: '#A1A1AA', stroke: '#09090B', strokeWidth: 1.5 }}
+              activeDot={{ r: 3.5, fill: '#78716C', stroke: '#FAF9F6', strokeWidth: 1.5 }}
               connectNulls
               isAnimationActive={false}
             />
@@ -497,34 +509,36 @@ export function CalorieDebtChart({ config, summary }: CalorieDebtChartProps): JS
                 type="linear"
                 dataKey="projectedDebt"
                 name="7d Pace"
-                stroke="#38BDF8"
+                stroke="#4A6B82"
                 strokeWidth={2}
                 strokeDasharray="4 4"
                 dot={false}
-                activeDot={{ r: 4, fill: '#38BDF8', stroke: '#09090B', strokeWidth: 1.5 }}
+                activeDot={{ r: 4, fill: '#4A6B82', stroke: '#FAF9F6', strokeWidth: 1.5 }}
                 connectNulls
                 isAnimationActive={false}
               />
             )}
 
-            <Line
+            <Area
               type="monotone"
               dataKey="actualDebt"
               name="Actual"
-              stroke="#14B8A6"
+              baseValue={0}
+              fill="url(#debtAreaGrad)"
+              stroke="#3F6A58"
               strokeWidth={2.5}
               dot={
                 summary.closedDaysCount <= 1
-                  ? { r: 3.5, fill: '#14B8A6', stroke: '#09090B', strokeWidth: 1.5 }
+                  ? { r: 3.5, fill: '#3F6A58', stroke: '#FAF9F6', strokeWidth: 1.5 }
                   : false
               }
-              activeDot={{ r: 4.5, fill: '#14B8A6', stroke: '#09090B', strokeWidth: 1.5 }}
+              activeDot={{ r: 4.5, fill: '#3F6A58', stroke: '#FAF9F6', strokeWidth: 1.5 }}
               connectNulls
               isAnimationActive={false}
             />
           </ComposedChart>
         </ResponsiveContainer>
       </div>
-    </section>
+    </motion.section>
   );
 }
